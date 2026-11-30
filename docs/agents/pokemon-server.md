@@ -20,6 +20,7 @@ npm run pokemon:remote -- logs 50       # log mGBA-http + journal systemd
 npm run pokemon:remote -- exec "ss -ltnp"
 npm run pokemon:remote -- get /chemin/distant [local]
 npm run pokemon:remote -- put local /chemin/distant
+npm run pokemon:remote -- resume        # sort mGBA de la pause (Ctrl+P), sans perdre la partie
 npm run pokemon:remote -- restart       # systemctl restart centraliz-gba.service + diagnostic
 npm run pokemon:remote -- stream-check  # vérifie depuis l'extérieur que le flux SSE des images passe nginx sans être retenu ; sinon, cherche la taille de bourrage qui le débloque (POKEMON_SSE_PAD_BYTES, 16 Ko par défaut)
 ```
@@ -34,6 +35,7 @@ Le module exporte aussi `connect`, `run`, `download`, `upload` pour écrire des 
 - **La capture X11 peut être figée** alors que l'émulation tourne : mGBA ne redessine sa fenêtre Xvfb qu'après activation. Pour savoir si le jeu avance, se fier au compteur de frames (`status`) et à `native`, jamais à deux captures X11 identiques.
 - **Le CPU de mGBA ne prouve rien** : environ 3 % suffisent à 60 fps.
 - **File de requêtes côté Lua** : le serveur Lua traite les connexions une par une. Des requêtes abandonnées (timeouts) s'accumulent et rendent l'API lente (20 à 40 s) pendant un moment, puis elle redevient rapide (environ 10 ms). Avant de conclure qu'elle est bloquée, relancer `status`.
+- **Jeu « planté » mais services actifs** : regarder d'abord si l'émulation est en pause. En pause, le titre de la fenêtre n'affiche plus de FPS, et Lua (qui traite les requêtes entre deux images) ne répond plus : captures et boutons tombent en délai dépassé. `status` le signale, et `resume` relance l'émulation sans rien perdre. Ne redémarrer `centraliz-gba` qu'en dernier recours : sans sauvegarde automatique, on perd tout depuis la dernière sauvegarde en jeu (`game-runner/roms/game.sav`).
 - **Après `press`**, une transition d'écran peut prendre plus d'une seconde. Si l'image n'a pas changé, refaire `native`.
 - Le jeu est partagé : appuyer sur des boutons change vraiment la partie. Ne jamais sauvegarder en jeu ni charger de save state sans accord.
 

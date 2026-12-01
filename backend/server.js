@@ -11,6 +11,13 @@ server.listen(PORT, () => {
     console.log(`Serveur backend lancé sur localhost:${PORT} - Merci Rézoléo !`);
 });
 
+// Événements de la partie Pokémon (badges, captures...) lus dans la RAM de
+// l'émulateur. Pas d'émulateur en mode démo local ; POKEMON_EVENTS=false coupe.
+const pokemonEventDetector = require('./src/services/pokemonEventDetector');
+if (!require('./src/services/pokemonDemoService').isDemoMode() && process.env.POKEMON_EVENTS !== 'false') {
+    pokemonEventDetector.start();
+}
+
 // Délai laissé aux requêtes en cours avant de couper les connexions qui
 // restent. Les flux SSE (images Pokémon) ne se terminent jamais d'eux-mêmes :
 // sans ça, server.close attendait jusqu'à ce que systemd tue le processus
@@ -23,6 +30,7 @@ async function shutdown(signal, exitCode = 0) {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[Server] Signal ${signal} reçu, arrêt en cours...`);
+    pokemonEventDetector.stop();
     const httpClosed = new Promise((resolve) => server.close(resolve));
     server.closeIdleConnections();
     const closeTimer = setTimeout(() => {

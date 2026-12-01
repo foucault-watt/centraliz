@@ -84,9 +84,43 @@ async function requestScreenshot(outputPath) {
   }
 }
 
+// Lecture seule de la mémoire de l'émulateur. Délai court : le serveur Lua
+// traite les requêtes une par une et se dégrade si elles s'accumulent.
+const READ_TIMEOUT_MS = 1500;
+
+function parseReadRange(data, length) {
+  // Réponse de mGBA-http : « 50,4f,4b,... » (octets en hexadécimal).
+  const values = String(data)
+    .replace(/["\s[\]]/g, "")
+    .split(",")
+    .filter(Boolean)
+    .map((hex) => (/^[0-9a-f]{1,2}$/i.test(hex) ? Number.parseInt(hex, 16) : Number.NaN));
+  if (values.length !== length || values.some(Number.isNaN)) {
+    throw new Error(`Lecture mémoire invalide (${values.length}/${length} octets).`);
+  }
+  return Buffer.from(values);
+}
+
+async function readRange(address, length) {
+  try {
+    const response = await createClient().get("/core/readrange", {
+      params: { address: `0x${address.toString(16)}`, length },
+      timeout: READ_TIMEOUT_MS,
+      responseType: "text",
+      transformResponse: (data) => data,
+    });
+    return parseReadRange(response.data, length);
+  } catch (error) {
+    if (error.status) throw error;
+    throw normalizeError(error, "Impossible de lire la mémoire de l'émulateur.");
+  }
+}
+
 module.exports = {
   MGBA_HTTP_BASE_URL,
   getHealth,
+  parseReadRange,
+  readRange,
   requestScreenshot,
   sendButton,
 };

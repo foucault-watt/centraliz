@@ -18,6 +18,17 @@ if (!require('./src/services/pokemonDemoService').isDemoMode() && process.env.PO
     pokemonEventDetector.start();
 }
 
+// Relance mGBA s'il reste figé. POKEMON_WATCHDOG=false coupe.
+const pokemonSpeedService = require('./src/services/pokemonSpeedService');
+const { createWatchdog } = require('./src/services/pokemonWatchdog');
+const pokemonWatchdog = createWatchdog({
+    readState: pokemonSpeedService.getRunState,
+    unfreeze: pokemonSpeedService.unfreeze,
+});
+if (pokemonSpeedService.isAvailable() && process.env.POKEMON_WATCHDOG !== 'false') {
+    pokemonWatchdog.start();
+}
+
 // Délai laissé aux requêtes en cours avant de couper les connexions qui
 // restent. Les flux SSE (images Pokémon) ne se terminent jamais d'eux-mêmes :
 // sans ça, server.close attendait jusqu'à ce que systemd tue le processus
@@ -31,6 +42,7 @@ async function shutdown(signal, exitCode = 0) {
     shuttingDown = true;
     console.log(`[Server] Signal ${signal} reçu, arrêt en cours...`);
     pokemonEventDetector.stop();
+    pokemonWatchdog.stop();
     const httpClosed = new Promise((resolve) => server.close(resolve));
     server.closeIdleConnections();
     const closeTimer = setTimeout(() => {

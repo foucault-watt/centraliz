@@ -64,4 +64,38 @@ async function setSpeed(speed) {
   }
 }
 
-module.exports = { getSpeed, setSpeed };
+async function isRunning(id) {
+  return /\([\d.]+ fps\) - /.test(await xdotool("getwindowname", id));
+}
+
+// Pour la surveillance : le jeu tourne-t-il (FPS affichés dans le titre) ?
+async function getRunState() {
+  if (changing) return { busy: true };
+  const id = await gameWindow();
+  return { running: await isRunning(id), speed: await readSpeed(id) };
+}
+
+// Jeu figé : changer la cible FPS le réveille, puis la vitesse est remise.
+async function unfreeze(speed = 2) {
+  if (changing) throw fail(409, "La vitesse est déjà en cours de changement.");
+  changing = true;
+  try {
+    const id = await gameWindow();
+    const press = async (value) => {
+      // Ne rien taper dans un menu ou une boîte de dialogue ouverte.
+      if (await xdotool("getactivewindow") !== id) throw fail(503, "La fenêtre du jeu est occupée.");
+      await xdotool("key", SPEEDS.get(value));
+    };
+    if (await isRunning(id)) return true;
+    // Passer par une autre vitesse : redemander la même pourrait ne rien faire.
+    await press(speed === 1 ? 2 : 1);
+    for (let attempt = 0; attempt < 12 && !(await isRunning(id)); attempt += 1) await delay(500);
+    await press(speed);
+    await delay(3000);
+    return await isRunning(id);
+  } finally {
+    changing = false;
+  }
+}
+
+module.exports = { getSpeed, setSpeed, getRunState, unfreeze, isAvailable: () => Boolean(display) };

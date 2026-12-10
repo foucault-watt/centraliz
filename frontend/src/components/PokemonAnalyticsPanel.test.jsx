@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { fetchApi } from "../utils/api";
 import PokemonAnalyticsPanel, { formatBytes, formatMinutes } from "./PokemonAnalyticsPanel";
 
@@ -49,6 +49,7 @@ test("affiche indicateurs, classement et partie technique", async () => {
   expect(screen.getByText("50 Mo")).toBeInTheDocument();
   expect(screen.getByText("200 ms")).toBeInTheDocument();
   expect(screen.getByText("Flux SSE (temps regardé)")).toBeInTheDocument();
+  expect(screen.getByText("Aucune session avec le détail du trafic vidéo sur cette période.")).toBeInTheDocument();
 
   // Tri par inputs croissants : Bob passe devant.
   const inputsHeader = screen.getByRole("button", { name: "Inputs" });
@@ -56,6 +57,26 @@ test("affiche indicateurs, classement et partie technique", async () => {
   fireEvent.click(inputsHeader);
   const links = screen.getAllByRole("link").map((link) => link.textContent);
   expect(links).toEqual(["Bob Martin", "Alice Durand"]);
+});
+
+test("affiche les deltas, le cache et le secours HTTP pour les sessions mesurées", async () => {
+  const video = {
+    sessions: 2, deltaSavedBytes: 8192,
+    events: {
+      frame: { count: 5, bytes: 2048 }, delta: { count: 3, bytes: 1024 }, ref: { count: 2, bytes: 40 },
+      padding: { count: 1, bytes: 128 }, http_frame: { count: 1, bytes: 4096 }, http_304: { count: 12, bytes: 0 },
+    },
+  };
+  fetchApi.mockResolvedValue(ok({ ...summary, technical: { ...summary.technical, video } }));
+  render(<PokemonAnalyticsPanel />);
+  const table = await screen.findByRole("table", { name: "Répartition du trafic vidéo" });
+  expect(screen.getByText("2 / 3")).toBeInTheDocument();
+  expect(screen.getByText("30 %")).toBeInTheDocument();
+  expect(screen.getByText("8 Ko")).toBeInTheDocument();
+  expect(within(table).getByRole("row", { name: /Rectangles modifiés/ })).toHaveTextContent("1 Ko");
+  expect(within(table).getByRole("row", { name: /Références au cache/ })).toHaveTextContent("40 o");
+  expect(within(table).getByRole("row", { name: /Bourrage anti-tampon/ })).toHaveTextContent("128 o");
+  expect(within(table).getByRole("row", { name: /Réponses 304/ })).toHaveTextContent("12");
 });
 
 test("change de période et signale une route absente", async () => {

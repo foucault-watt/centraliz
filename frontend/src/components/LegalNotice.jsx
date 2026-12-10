@@ -67,8 +67,7 @@ const LegalNotice = () => {
           <li>Date de naissance</li>
           <li>Identifiants de connexion CAS</li>
           <li>
-            Mot de passe de messagerie (facultatif, stocké de manière chiffrée
-            et inaccessible en clair)
+            Mot de passe ENT (mémorisation facultative, sous forme chiffrée)
           </li>
         </ul>
 
@@ -82,10 +81,18 @@ const LegalNotice = () => {
 
         <h4>Sécurité et confidentialité :</h4>
         <p>
-          Les mots de passe de messagerie, lorsqu'ils sont fournis par
-          l'utilisateur, sont stockés sous forme chiffrée et ne sont jamais
-          accessibles en clair. L'administrateur du site ne peut pas récupérer
-          ces mots de passe ni les utiliser à d'autres fins.
+          Lorsque vous choisissez de mémoriser votre mot de passe ENT, votre
+          navigateur le conserve sous forme chiffrée avec une clé de chiffrement
+          locale. Les serveurs de Centraliz le traitent pour accéder aux services de
+          l’ENT et ne le conservent pas dans ce mode.
+        </p>
+        <p>
+          Pour les comptes utilisant encore l’ancien mode de stockage, Centraliz
+          conserve le mot de passe mémorisé sous forme chiffrée sur ses serveurs.
+          Dans la version avec clé utilisateur, la clé est conservée dans le
+          navigateur et transmise au serveur lorsqu’un déchiffrement est nécessaire.
+          La copie chiffrée côté serveur est supprimée à la fin de la migration vers
+          le stockage dans le navigateur.
         </p>
         <p>
           Les données personnelles ne sont ni vendues, ni cédées à des tiers.

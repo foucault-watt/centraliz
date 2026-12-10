@@ -48,7 +48,7 @@ describe("ActivityPanel (chat)", () => {
     fakeServer([]);
     const { unmount } = render(<ActivityPanel />);
     await flush();
-    expect(screen.getByText("Aucun message pour l'instant.")).toBeInTheDocument();
+    expect(screen.getByText("Aucun message.")).toBeInTheDocument();
     unmount();
 
     fakeServer([message(1, "Salut tout le monde")]);
@@ -175,5 +175,47 @@ describe("ActivityPanel (chat)", () => {
     render(<ActivityPanel />);
     await flush();
     expect(screen.queryByLabelText("Supprimer le message")).not.toBeInTheDocument();
+  });
+});
+
+describe("ActivityPanel (beaucoup de messages)", () => {
+  const next = () => act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  const scrollable = (list, scrollTop) => {
+    Object.defineProperty(list, "scrollHeight", { configurable: true, value: 1000 });
+    Object.defineProperty(list, "clientHeight", { configurable: true, value: 300 });
+    list.scrollTop = scrollTop;
+    fireEvent.scroll(list);
+  };
+
+  it("ne déplace pas un joueur remonté dans le fil, et propose d'y redescendre", async () => {
+    const feed = [message(1, "Ancien")];
+    fakeServer(feed);
+    render(<ActivityPanel />);
+    await flush();
+    const list = screen.getByRole("list");
+    scrollable(list, 100);
+
+    feed.push(message(2, "Récent", "Bob"));
+    await next();
+    expect(list.scrollTop).toBe(100);
+
+    fireEvent.click(screen.getByText("Nouveaux messages ↓"));
+    expect(list.scrollTop).toBe(1000);
+    expect(screen.queryByText("Nouveaux messages ↓")).not.toBeInTheDocument();
+  });
+
+  it("signale les messages reçus après le premier chargement, pas les précédents", async () => {
+    const feed = [message(1, "Ancien")];
+    fakeServer(feed);
+    const onNewMessages = vi.fn();
+    render(<ActivityPanel onNewMessages={onNewMessages} />);
+    await flush();
+    expect(onNewMessages).not.toHaveBeenCalled();
+
+    feed.push(message(2, "Récent", "Bob"));
+    await next();
+    await next();
+    expect(onNewMessages).toHaveBeenCalledTimes(1);
+    expect(onNewMessages.mock.calls[0][0].map((item) => item.id)).toEqual([2]);
   });
 });

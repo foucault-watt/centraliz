@@ -64,7 +64,7 @@ test("bourre après une image suivie d'un silence, pour la sortir des tampons de
   const res = fakeRes();
   const sender = createSseSender(res, {
     fps: 30,
-    onTraffic: (bytes, frames) => writes.push([bytes, frames]),
+    onTraffic: ({ kind, bytes }) => writes.push([kind, bytes]),
     padBytes: 64,
     now: () => now,
     setTimer: (fn) => { timers.push(fn); return timers.length; },
@@ -79,7 +79,7 @@ test("bourre après une image suivie d'un silence, pour la sortir des tampons de
   assert.equal(res.writes[res.writes.length - 1], paddings[0]);
   assert.ok(paddings[0].length >= 64 && paddings[0].endsWith("\n\n"));
   assert.equal(sender.stats.padded, 1);
-  assert.deepEqual(writes, res.writes.map((chunk) => [Buffer.byteLength(chunk), chunk.startsWith(":") ? 0 : 1]));
+  assert.deepEqual(writes, res.writes.map((chunk) => [chunk.startsWith(":") ? "padding" : "frame", Buffer.byteLength(chunk)]));
 });
 
 test("pas de bourrage si désactivé", () => {
@@ -97,7 +97,7 @@ test("image déjà envoyée sur cette connexion : seulement son identifiant", ()
     fps: 30,
     padBytes: 0,
     now: () => now,
-    onTraffic: (bytes, frames) => writes.push([bytes, frames]),
+    onTraffic: ({ kind, bytes }) => writes.push([kind, bytes]),
   });
   for (const id of ["a", "b", "c", "a", "b"]) {
     now += 100;
@@ -108,7 +108,7 @@ test("image déjà envoyée sur cette connexion : seulement son identifiant", ()
   assert.deepEqual(events, ["frame", "frame", "frame", "ref", "ref"]);
   assert.doesNotMatch(res.writes[3], /img/);
   assert.equal(sender.stats.refs, 2);
-  assert.deepEqual(writes, res.writes.map((chunk) => [Buffer.byteLength(chunk), 1]));
+  assert.deepEqual(writes, res.writes.map((chunk, i) => [events[i], Buffer.byteLength(chunk)]));
 });
 
 test("oublie les images trop anciennes et les renvoie entières", () => {
@@ -167,7 +167,8 @@ test("delta : le rectangle modifié depuis l'image envoyée, si plus léger", as
   let now = 0;
   const res = fakeRes();
   const { deltas } = fakeEncoder();
-  const sender = createSseSender(res, { fps: 30, padBytes: 0, now: () => now, deltas });
+  const writes = [];
+  const sender = createSseSender(res, { fps: 30, padBytes: 0, now: () => now, deltas, onTraffic: (traffic) => writes.push(traffic) });
   sender.offer(rawFrame("a")); // première image : entière
   now += 100;
   sender.offer(rawFrame("b", 0, [[2, 1, 9], [4, 2, 9]]));
@@ -181,6 +182,7 @@ test("delta : le rectangle modifié depuis l'image envoyée, si plus léger", as
   assert.equal(sender.stats.deltas, 1);
   assert.equal(sender.stats.bytesSaved, full - d.img.length);
   assert.equal(sender.stats.sent, 2);
+  assert.deepEqual(writes[1], { kind: "delta", bytes: Buffer.byteLength(res.writes[1]), savedBytes: full - d.img.length });
 });
 
 test("delta : une image sautée n'est jamais la base, seulement la dernière vraiment envoyée", async () => {

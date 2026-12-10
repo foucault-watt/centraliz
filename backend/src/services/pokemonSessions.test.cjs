@@ -30,7 +30,7 @@ test("une session regardée puis jouée donne une seule ligne agrégée", () => 
   const end = watchFor(pc, T0, 120);
   // Dix boutons en dix secondes : une seule fenêtre de jeu de 40 s.
   for (let i = 0; i < 10; i += 1) sessions.noteInput(pc, i % 2 ? "A" : "UP", T0 + 30000 + i * 1000);
-  sessions.noteStreamTraffic(pc, 500000, 400, end);
+  for (let i = 0; i < 400; i += 1) sessions.noteStreamTraffic(pc, { kind: "delta", bytes: 1250, savedBytes: 750 }, end);
   sessions.streamClosed(pc, end);
   sessions.noteClientSummary(pc, {
     bytes: 480000,
@@ -55,7 +55,7 @@ test("une session regardée puis jouée donne une seule ligne agrégée", () => 
   assert.equal(p.server_bytes, 500000);
   assert.equal(p.server_frames, 400);
   assert.equal(p.client_frames, 360);
-  assert.equal(p.fps, 3);
+  assert.deepEqual(p.video, [["delta", 400, 500000, 300000]]);
   assert.equal(p.rtt_avg_ms, 110);
   assert.equal(sessions.percentileFromHistogram(p.rtt_hist), 200);
   assert.equal(p.delay_avg_ms, 90);
@@ -75,12 +75,12 @@ test("les reconnexions proches restent dans la même session, les longues coupur
   const phone = { user: bob, sessionId: "s2", userAgent: PHONE };
   sessions.streamOpened(phone, T0);
   let t = watchFor(phone, T0, 60);
-  sessions.noteStreamTraffic(phone, 1000, 10, t);
+  for (let i = 0; i < 10; i += 1) sessions.noteStreamTraffic(phone, { kind: "ref", bytes: 100 }, t);
   sessions.streamClosed(phone, t);
   // Flux coupé 40 s puis repris en secours (interrogation) : même session.
   sessions.sweep(t + 40000);
   t = watchFor(phone, t + 40000, 30, "polling");
-  sessions.noteServerTraffic(phone, { bytes: 2000, frames: 5 }, t);
+  for (let i = 0; i < 5; i += 1) sessions.noteServerTraffic(phone, { kind: "http_frame", bytes: 400 }, t);
   sessions.sweep(t + sessions.IDLE_MS);
 
   assert.equal(rows.length, 1);
@@ -146,9 +146,10 @@ test("un flux ouvert conserve ses compteurs après six heures, même s’il ferm
   const rollover = T0 + 6 * 60 * 60 * 1000;
   sessions.streamOpened(pc, T0);
   watchFor(pc, T0, 30);
-  sessions.noteStreamTraffic(pc, 60000, 100, rollover - 1000);
+  for (let i = 0; i < 100; i += 1) sessions.noteStreamTraffic(pc, { kind: "delta", bytes: 600, savedBytes: 100 }, rollover - 1000);
   sessions.noteStreamWatch(pc, true, rollover);
-  sessions.noteStreamTraffic(pc, 120, 2, rollover + 1000);
+  sessions.noteStreamTraffic(pc, { kind: "ref", bytes: 60 }, rollover + 1000);
+  sessions.noteStreamTraffic(pc, { kind: "ref", bytes: 60 }, rollover + 1000);
   assert.deepEqual(sessions.sweep(rollover + sessions.IDLE_MS + 1000), []);
   sessions.streamClosed(pc, rollover + sessions.IDLE_MS + 1000);
   sessions.sweep(rollover + 2 * sessions.IDLE_MS + 1000);
@@ -156,6 +157,10 @@ test("un flux ouvert conserve ses compteurs après six heures, même s’il ferm
   assert.deepEqual(rows.map(({ properties: p }) => [p.streams, p.server_bytes, p.server_frames]), [
     [1, 60000, 100],
     [0, 120, 2],
+  ]);
+  assert.deepEqual(rows.map(({ properties: p }) => p.video), [
+    [["delta", 100, 60000, 10000]],
+    [["ref", 2, 120, 0]],
   ]);
 });
 

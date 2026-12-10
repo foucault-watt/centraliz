@@ -77,6 +77,52 @@ test('backend overlay preserves production environment, data, logs and server-on
   assert(sftp.renames.every(([from]) => path.posix.basename(from).startsWith('.centraliz-upload-')));
 });
 
+test('an unchanged game stays on the server, a changed or damaged one is sent again', async t => {
+  const { root, put } = fixture(t);
+  put('frontend/build/games/le-musee/index.pck', 'pack-1');
+  put('frontend/build/games/le-musee/index.wasm', 'engine');
+  const sftp = fakeSftp();
+  const under = dir => [...sftp.remote.keys()].filter(file => file.startsWith(dir + '/'));
+  sftp.exists = async file => sftp.remote.has(file) ? '-' : under(file).length ? 'd' : false;
+  sftp.get = async file => sftp.remote.get(file);
+  sftp.list = async dir => [...new Set(under(dir).map(file => file.slice(dir.length + 1).split('/')[0]))].map(name => {
+    const data = sftp.remote.get(`${dir}/${name}`);
+    return { name, type: data ? '-' : 'd', size: data?.length };
+  });
+  const sent = [];
+  const createWriteStream = sftp.createWriteStream;
+  sftp.createWriteStream = file => { sent.push(file); return createWriteStream(file); };
+  const game = '/srv/public/games/le-musee';
+  const deploy = async () => {
+    sent.length = 0; sftp.deletedDirectories.length = 0; sftp.deletedFiles.length = 0;
+    await executeDeployment({ root, env, options: { ...options, backend: false }, dashboard: silent(), createClient: () => sftp });
+    return sent.filter(file => file.startsWith(game + '/')).length;
+  };
+
+  assert.equal(await deploy(), 2);
+  sftp.remote.set('/srv/public/static/old.js', Buffer.from('old'));
+  sftp.remote.set('/srv/public/games/other.js', Buffer.from('old'));
+  assert.equal(await deploy(), 0);
+  assert.equal(sftp.remote.get(`${game}/index.pck`).toString(), 'pack-1');
+  assert(!sftp.remote.has('/srv/public/static/old.js') && !sftp.remote.has('/srv/public/games/other.js'));
+  assert(![...sftp.deletedDirectories, ...sftp.deletedFiles].some(file => file === '/srv/public' || file.startsWith(game)));
+  assert(sent.includes('/srv/public/index.html'));
+
+  put('frontend/build/games/le-musee/index.pck', 'pack-2'); // same name and size
+  assert.equal(await deploy(), 2);
+  assert.equal(sftp.remote.get(`${game}/index.pck`).toString(), 'pack-2');
+  sftp.remote.delete(`${game}/index.wasm`);
+  assert.equal(await deploy(), 2);
+
+  // An interrupted upload leaves no manifest behind, so the next run sends all.
+  put('frontend/build/games/le-musee/index.pck', 'pack-3');
+  const working = sftp.createWriteStream;
+  sftp.createWriteStream = () => { throw new Error('connection lost'); };
+  await assert.rejects(deploy(), /connection lost/);
+  sftp.createWriteStream = working;
+  assert.equal(await deploy(), 2);
+});
+
 test('dry-run neither builds nor creates a network client, even without deployment configuration', async t => {
   const { root } = fixture(t);
   await executeDeployment({ root, env: {}, options: { ...options, dryRun: true, skipBuild: false }, dashboard: silent(),

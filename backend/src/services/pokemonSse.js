@@ -132,12 +132,12 @@ function createSseSender(
       stats.padded += 1;
       const padding = paddingComment(padBytes);
       res.write(padding);
-      onTraffic(padding.length, 0);
+      onTraffic({ kind: "padding", bytes: padding.length });
     }, PAD_AFTER_MS);
   };
 
   // Écrit un événement déjà décidé, puis met à jour la base du delta.
-  const write = (chunk, kind, pixels, id) => {
+  const write = (chunk, kind, pixels, id, savedBytes = 0) => {
     stats.sent += 1;
     totals.bytesSent += chunk.length;
     if (kind === "ref") {
@@ -151,7 +151,7 @@ function createSseSender(
     remember(id, pixels);
     base = pixels;
     const accepted = res.write(chunk);
-    onTraffic(Buffer.byteLength(chunk), 1);
+    onTraffic({ kind, bytes: Buffer.byteLength(chunk), savedBytes });
     schedulePadding();
     if (accepted === false) {
       congested = true;
@@ -183,7 +183,7 @@ function createSseSender(
           const saved = frame.base64.length - rect.base64.length;
           stats.bytesSaved += saved;
           totals.bytesSaved += saved;
-          write(deltaEvent(frame, from.id, rect, now()), "delta", pixels, frame.id);
+          write(deltaEvent(frame, from.id, rect, now()), "delta", pixels, frame.id, saved);
         } else {
           write(frameEvent(frame, now()), "frame", pixels, frame.id);
         }

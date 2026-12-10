@@ -9,6 +9,7 @@ const FEEDBACK_AREAS = [
   "cekilui",
   "events",
   "install",
+  "pokemon",
   "general",
 ];
 const FEEDBACK_PRIORITIES = ["normal", "important", "bloquant"];

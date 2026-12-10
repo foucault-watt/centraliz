@@ -157,9 +157,13 @@ router.get("/frame", authMiddleware, async (req, res) => {
       res.status(304).end();
     } else {
       res.send(frame.buffer);
-      if (trackSession && isRecent) pokemonSessions.noteServerTraffic(context, { bytes: frame.buffer.length, frames: 1 });
     }
     if (trackSession && isRecent) {
+      const notModified = res.statusCode === 304;
+      pokemonSessions.noteServerTraffic(context, {
+        kind: notModified ? "http_304" : "http_frame",
+        bytes: notModified ? 0 : frame.buffer.length,
+      });
       pokemonAnalytics.trackActivity(req, "pokemon_stream_viewed", "exposure");
     }
   } catch (error) {
@@ -205,7 +209,7 @@ function streamFrames(req, res, experimental = false) {
   // Envoie un rectangle « delta » quand il pèse moins que l'image entière.
   const sender = createSseSender(res, {
     fps,
-    onTraffic: trackSession ? (bytes, frames) => pokemonSessions.noteStreamTraffic(context, bytes, frames) : undefined,
+    onTraffic: trackSession ? (traffic) => pokemonSessions.noteStreamTraffic(context, traffic) : undefined,
   });
   const unsubscribe = pokemonService.subscribe({ fps, viewer, onFrame: sender.offer, experimental });
 

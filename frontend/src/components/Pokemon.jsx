@@ -6,13 +6,14 @@ import {
   Gamepad2,
   RefreshCcw,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import PageHeader from "./PageHeader";
 import GameButton from "./pokemon/GameButton";
 import usePokemonInput from "./pokemon/usePokemonInput";
 import usePokemonStream, { ADMIN_MAX_FPS, DEFAULT_FPS } from "./pokemon/usePokemonStream";
 import DebugPanel from "./pokemon/DebugPanel";
 import ActivityPanel from "./pokemon/ActivityPanel";
+import ChatBubble from "./pokemon/ChatBubble";
 import { SCREEN_HEIGHT, SCREEN_WIDTH } from "./pokemon/framePainter";
 import PlayersPanel from "./pokemon/PlayersPanel";
 import PokemonUpdates from "./pokemon/PokemonUpdates";
@@ -37,7 +38,7 @@ const DPAD = [
   { button: "DOWN", label: "Bas", icon: ChevronDown, cell: "col-start-2 row-start-3", shape: "rounded-b-xl" },
 ];
 
-function Screen({ canvasRef, hasFrame, status, error, onRetry }) {
+function Screen({ canvasRef, hasFrame, status, error, onRetry, children }) {
   const tone = STATUS[status];
 
   return (
@@ -86,6 +87,7 @@ function Screen({ canvasRef, hasFrame, status, error, onRetry }) {
           <span className={`h-2 w-2 rounded-full ${tone.dot}`} />
           {tone.label}
         </span>
+        {children}
       </div>
 
       <p aria-live="polite" className="mt-2 min-h-[1.25rem] text-center text-sm text-rose-300">
@@ -162,6 +164,10 @@ function Pokemon({ user }) {
   const [targetFps, setTargetFps] = useState(DEFAULT_FPS);
   const { canvasRef, hasFrame, status, retry, stats, mode, requestedFps } = usePokemonStream({ targetFps, isAdmin });
   useSessionStatsReporter();
+  const [newMessage, setNewMessage] = useState(null);
+  const chatRef = useRef(null);
+  // Référence stable : le fil relance son actualisation si elle change.
+  const [onNewMessages] = useState(() => (messages) => setNewMessage(messages[messages.length - 1]));
   const maxFps = isAdmin && mode === "sse" ? ADMIN_MAX_FPS : DEFAULT_FPS;
   const canPlay = hasFrame && status !== "offline";
   const { press, release, pressed, error } = usePokemonInput({ enabled: canPlay });
@@ -172,7 +178,7 @@ function Pokemon({ user }) {
       <PageHeader
         icon={Gamepad2}
         title="Pokémon"
-        subtitle="Une seule partie pour toute l'école : chaque bouton compte."
+        subtitle="Une partie pour toute l'école."
       />
 
       <PokemonUpdates />
@@ -182,7 +188,12 @@ function Pokemon({ user }) {
         className="grid grid-cols-2 items-center gap-x-4 gap-y-5 rounded-3xl bg-slate-900 p-4 shadow-xl shadow-slate-900/20 sm:p-6 lg:grid-cols-[auto_minmax(0,1fr)_auto] lg:gap-x-10 lg:p-8"
       >
         <div className="col-span-2 lg:col-span-1 lg:col-start-2 lg:row-start-1">
-          <Screen canvasRef={canvasRef} hasFrame={hasFrame} status={status} error={error} onRetry={retry} />
+          <Screen canvasRef={canvasRef} hasFrame={hasFrame} status={status} error={error} onRetry={retry}>
+            <ChatBubble
+              message={newMessage}
+              onOpen={() => chatRef.current?.scrollIntoView({ behavior: "smooth", block: "center" })}
+            />
+          </Screen>
         </div>
 
         <div className="justify-self-start lg:col-start-1 lg:row-start-1">
@@ -247,8 +258,8 @@ function Pokemon({ user }) {
           <PlayersPanel />
         </div>
 
-        <div className="lg:col-start-1 lg:row-span-2 lg:row-start-1">
-          <ActivityPanel isAdmin={isAdmin} />
+        <div ref={chatRef} className="lg:col-start-1 lg:row-span-2 lg:row-start-1">
+          <ActivityPanel isAdmin={isAdmin} onNewMessages={onNewMessages} />
         </div>
 
         <div className="space-y-3 lg:col-start-2 lg:row-start-2">

@@ -1,4 +1,6 @@
-import { ChevronDown, FastForward, Gamepad2, History, Medal, MessageCircle, Radio, Save, Users, Vote, Zap } from "lucide-react";
+import { useState } from "react";
+import { ChevronDown, FastForward, Gamepad2, History, Medal, MessageCircle, Radio, Users, Zap } from "lucide-react";
+import { fetchApi } from "../../utils/api";
 
 const releases = [
   {
@@ -62,18 +64,64 @@ const releases = [
   },
 ];
 
-const upcoming = [
-  {
-    icon: Save,
-    title: "Sauvegarde automatique",
-    description: "Conserver la progression de la partie partagée et la retrouver après un redémarrage.",
-  },
-  {
-    icon: Vote,
-    title: "Votes en jeu",
-    description: "Voter ensemble pour décider de la suite de la partie.",
-  },
-];
+// Avis sur les prochaines versions : rangé avec les autres retours (page Avis).
+function SuggestionForm() {
+  const [text, setText] = useState("");
+  const [status, setStatus] = useState("");
+  const [sending, setSending] = useState(false);
+
+  const send = async (event) => {
+    event.preventDefault();
+    if (!text.trim() || sending) return;
+    setSending(true);
+    setStatus("");
+    try {
+      const response = await fetchApi("/api/feedback", {
+        method: "POST",
+        body: JSON.stringify({ text, type: "suggestion", area: "pokemon", wants_response: false }),
+      });
+      if (!response.ok) throw new Error();
+      setText("");
+      setStatus("Envoyé, merci.");
+    } catch {
+      setStatus("Non envoyé. Réessayer.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <form
+      onSubmit={send}
+      className="space-y-2 self-start rounded-xl bg-slate-50 p-4"
+      onKeyDown={(event) => {
+        // Entrée valide le formulaire sans envoyer Start au jeu.
+        if (event.key === "Enter") event.stopPropagation();
+      }}
+    >
+      <label htmlFor="pokemon-suggestion" className="block font-semibold text-secondary">
+        Un avis pour la suite ?
+      </label>
+      <textarea
+        id="pokemon-suggestion"
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        maxLength={1000}
+        rows={4}
+        placeholder="Idée, bug…"
+        className="w-full resize-y rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm outline-none focus:border-primary"
+      />
+      <button
+        type="submit"
+        disabled={sending || !text.trim()}
+        className="rounded-full bg-primary px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
+      >
+        Envoyer
+      </button>
+      <p role="status" className="text-sm text-gray-600">{status}</p>
+    </form>
+  );
+}
 
 function UpdateList({ items }) {
   return (
@@ -122,10 +170,7 @@ export default function PokemonUpdates() {
             </section>
           ))}
         </div>
-        <section className="rounded-xl bg-slate-50 px-4 pt-3">
-          <h2 className="font-semibold text-secondary">À venir</h2>
-          <UpdateList items={upcoming} />
-        </section>
+        <SuggestionForm />
       </div>
     </details>
   );

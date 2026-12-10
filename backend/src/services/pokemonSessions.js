@@ -30,6 +30,7 @@ const SWEEP_MS = 30000;
 const MAX_SESSIONS = 5000;
 
 const BUTTONS = ["UP", "DOWN", "LEFT", "RIGHT", "A", "B", "START"];
+const VIDEO_KINDS = ["frame", "delta", "ref", "padding", "http_frame", "http_304"];
 // Bornes hautes (ms) des cases de l'histogramme ; la dernière : au-delà.
 const LATENCY_BUCKETS = [50, 100, 150, 200, 300, 500, 750, 1000, 2000, Infinity];
 
@@ -96,6 +97,7 @@ function newSession(userKey, context, now) {
     streams: 0,
     serverBytes: 0,
     serverFrames: 0,
+    videoTraffic: new Map(),
     clientBytes: 0,
     clientFrames: 0,
     rttHist: LATENCY_BUCKETS.map(() => 0),
@@ -194,15 +196,22 @@ function noteInput(context, button, now = Date.now()) {
   session.playEnd = now + PLAY_WINDOW_MS;
 }
 
-function noteServerTraffic(context, { bytes = 0, frames = 0 } = {}, now = Date.now()) {
+function noteServerTraffic(context, traffic, now = Date.now()) {
   const session = sessionFor(context, now);
-  if (!session) return;
-  addTraffic(session, bytes, frames);
+  if (session) addTraffic(session, traffic);
 }
 
-function addTraffic(session, bytes, frames) {
-  session.serverBytes += clampNumber(bytes, 1e12);
-  session.serverFrames += clampNumber(frames, 1e9);
+function addTraffic(session, { kind, bytes = 0, savedBytes = 0 }) {
+  session.serverBytes += bytes;
+  if (kind !== "padding" && kind !== "http_304") session.serverFrames += 1;
+  let totals = session.videoTraffic.get(kind);
+  if (!totals) {
+    totals = { count: 0, bytes: 0, savedBytes: 0 };
+    session.videoTraffic.set(kind, totals);
+  }
+  totals.count += 1;
+  totals.bytes += bytes;
+  totals.savedBytes += savedBytes;
 }
 
 function streamOpened(context, now = Date.now()) {
@@ -224,9 +233,9 @@ function noteStreamWatch(context, hasRecentFrame, now = Date.now()) {
   if (session && hasRecentFrame) addWatchTime(session, "sse", now);
 }
 
-function noteStreamTraffic(context, bytes, frames, now = Date.now()) {
+function noteStreamTraffic(context, traffic, now = Date.now()) {
   const session = sessionForStream(context, now);
-  if (session) addTraffic(session, bytes, frames);
+  if (session) addTraffic(session, traffic);
 }
 
 function streamClosed(context, now = Date.now()) {
@@ -271,7 +280,7 @@ function toProperties(session, endedAt) {
   const playedS = Math.round(session.playedMs / 1000);
   const mode = session.sseMs && session.pollingMs ? "mixed" : session.pollingMs ? "polling" : "sse";
   return {
-    v: 2,
+    v: 3,
     daily: [...session.daily].map(([day, [watchedMs, playedMs]]) => [day, watchedMs, playedMs]),
     started_at: new Date(session.startedAt).toISOString(),
     ended_at: new Date(endedAt).toISOString(),
@@ -287,7 +296,7 @@ function toProperties(session, endedAt) {
     server_frames: session.serverFrames,
     client_bytes: Math.round(session.clientBytes),
     client_frames: session.clientFrames,
-    fps: watchedS ? Math.round((session.clientFrames / watchedS) * 10) / 10 : 0,
+    video: [...session.videoTraffic].map(([kind, { count, bytes, savedBytes }]) => [kind, count, bytes, savedBytes]),
     rtt_avg_ms: session.rttCount ? Math.round(session.rttSum / session.rttCount) : null,
     rtt_hist: session.rttHist,
     delay_avg_ms: session.delayCount ? Math.round(session.delaySum / session.delayCount) : null,
@@ -375,6 +384,7 @@ module.exports = {
   bucketIndex,
   sessionCount: () => sessions.size,
   BUTTONS,
+  VIDEO_KINDS,
   LATENCY_BUCKETS,
   WATCH_GAP_MS,
   PLAY_WINDOW_MS,

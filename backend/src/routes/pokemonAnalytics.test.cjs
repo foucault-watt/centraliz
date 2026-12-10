@@ -36,7 +36,7 @@ let frameAgeMs = 100;
 const pokemonService = {
   isDemo: false,
   getFrameBuffer() {
-    return { format: "webp", buffer: Buffer.from("frame"), ageMs: frameAgeMs };
+    return { format: "webp", buffer: Buffer.from("frame"), ageMs: frameAgeMs, frameId: "image-a" };
   },
   async sendInput(button) {
     if (button !== "A") throw Object.assign(new Error("Bouton invalide"), { status: 400 });
@@ -145,7 +145,8 @@ test("une session de jeu donne une seule ligne pokemon_session, avec le résumé
   }
 
   for (let i = 0; i < 20; i += 1) {
-    assert.equal(await call("/frame"), 200);
+    const unchanged = i === 19;
+    assert.equal(await call("/frame", { headers: unchanged ? { "if-none-match": '"image-a"' } : {} }), unchanged ? 304 : 200);
     if (i === 5) assert.equal(await call("/input", { method: "POST", body: { button: "A" } }), 200);
     now += 1000;
   }
@@ -165,8 +166,9 @@ test("une session de jeu donne une seule ligne pokemon_session, avec le résumé
   assert.equal(row.properties.watched_s, 19);
   assert.equal(row.properties.inputs, 1);
   assert.equal(row.properties.mode, "polling");
-  assert.equal(row.properties.server_frames, 20);
-  assert.equal(row.properties.server_bytes, 100);
+  assert.equal(row.properties.server_frames, 19);
+  assert.equal(row.properties.server_bytes, 95);
+  assert.deepEqual(row.properties.video, [["http_frame", 19, 95, 0], ["http_304", 1, 0, 0]]);
   assert.equal(row.properties.client_frames, 19);
   assert.equal(row.properties.rtt_avg_ms, 30);
   assert.equal(pokemonSessions.percentileFromHistogram(row.properties.rtt_hist), 50);

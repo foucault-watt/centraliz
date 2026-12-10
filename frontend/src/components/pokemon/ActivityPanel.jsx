@@ -43,12 +43,15 @@ function useSummary() {
   return [summary, () => setSummary(null)];
 }
 
-function useFeed() {
+function useFeed(onNewMessages) {
   const [items, setItems] = useState([]);
   const lastId = useRef(0);
+  // Identifiants déjà vus ; null tant que le fil n'a pas été chargé une fois.
+  const seen = useRef(null);
 
   const merge = useCallback((incoming) => {
     if (!incoming.length) return;
+    incoming.forEach((item) => seen.current?.add(item.id));
     setItems((current) => {
       const known = new Set(current.map((item) => item.id));
       const merged = [...current, ...incoming.filter((item) => !known.has(item.id))];
@@ -76,8 +79,14 @@ function useFeed() {
         const query = full ? `?limit=${FULL_LIMIT}` : `?after=${lastId.current}`;
         const data = await getJson(`/api/pokemon/activity${query}`);
         if (cancelled) return;
-        if (full) reconcile(data.items || []);
-        merge(data.items || []);
+        const incoming = data.items || [];
+        if (full) reconcile(incoming);
+        const added = seen.current
+          ? incoming.filter((item) => item.kind === "chat" && !seen.current.has(item.id))
+          : [];
+        seen.current ??= new Set();
+        merge(incoming);
+        if (added.length) onNewMessages?.(added);
       } catch {
         // On garde le fil déjà affiché.
       }
@@ -88,27 +97,48 @@ function useFeed() {
       cancelled = true;
       clearInterval(id);
     };
-  }, [merge, reconcile]);
+  }, [merge, reconcile, onNewMessages]);
 
   const remove = useCallback((id) => setItems((current) => current.filter((item) => item.id !== id)), []);
   return { items, merge, remove };
 }
 
-export default function ActivityPanel({ isAdmin = false }) {
+export default function ActivityPanel({ isAdmin = false, onNewMessages }) {
   const [summary, dismissSummary] = useSummary();
-  const { items, merge, remove } = useFeed();
+  const { items, merge, remove } = useFeed(onNewMessages);
   const [filter, setFilter] = useState("all");
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const listRef = useRef(null);
+  // Faux tant que le joueur est remonté lire d'anciens messages.
+  const atBottom = useRef(true);
+  const [missed, setMissed] = useState(false);
 
   const visible = items.filter((item) => filter === "all" || item.kind === filter);
 
-  useEffect(() => {
+  // On suit le dernier élément, pas le nombre : le fil est plafonné à 200.
+  const lastVisibleId = visible[visible.length - 1]?.id;
+
+  const scrollToLatest = () => {
     const list = listRef.current;
     if (list) list.scrollTop = list.scrollHeight;
-  }, [visible.length]);
+    atBottom.current = true;
+    setMissed(false);
+  };
+
+  useEffect(() => {
+    if (atBottom.current) scrollToLatest();
+    else setMissed(true);
+  }, [lastVisibleId]);
+
+  useEffect(scrollToLatest, [filter]);
+
+  const onScroll = () => {
+    const list = listRef.current;
+    atBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 32;
+    if (atBottom.current) setMissed(false);
+  };
 
   const send = async (event) => {
     event.preventDefault();
@@ -123,6 +153,7 @@ export default function ActivityPanel({ isAdmin = false }) {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || "Message non envoyé.");
+      atBottom.current = true;
       merge([data.item]);
       setText("");
     } catch (e) {
@@ -186,45 +217,61 @@ export default function ActivityPanel({ isAdmin = false }) {
         </div>
       </div>
 
-      <ul ref={listRef} className="max-h-72 space-y-1.5 overflow-y-auto lg:max-h-96" aria-live="polite">
-        {visible.length === 0 && (
-          <li className="text-sm text-gray-500">Aucun message pour l'instant.</li>
+      <div className="relative">
+        <ul
+          ref={listRef}
+          onScroll={onScroll}
+          className="max-h-72 space-y-1.5 overflow-y-auto overscroll-contain lg:max-h-96"
+          aria-live="polite"
+        >
+          {visible.length === 0 && (
+            <li className="text-sm text-gray-500">Aucun message.</li>
+          )}
+          {visible.map((item) =>
+            item.kind === "event" ? (
+              <li key={item.id} className="flex items-baseline gap-2 rounded-lg bg-amber-50 px-3 py-1.5 text-sm text-amber-900">
+                <Medal size={14} className="shrink-0 self-center" aria-hidden="true" />
+                <span className="min-w-0 flex-1 break-words">{item.text}</span>
+                <span className="shrink-0 text-[0.65rem] tabular-nums text-amber-700/70">{time(item.createdAt)}</span>
+              </li>
+            ) : (
+              <li key={item.id} className="group flex items-baseline gap-2 px-1 text-sm">
+                <span className="shrink-0 text-[0.65rem] tabular-nums text-gray-400">{time(item.createdAt)}</span>
+                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                  <span className="font-semibold text-secondary">{item.author}</span>{" "}
+                  <span className="text-gray-700">{item.text}</span>
+                </span>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    aria-label="Supprimer le message"
+                    onClick={() => deleteMessage(item)}
+                    className="self-center text-gray-300 hover:text-red-500"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
+              </li>
+            ),
+          )}
+        </ul>
+        {missed && (
+          <button
+            type="button"
+            onClick={scrollToLatest}
+            className="absolute bottom-1 left-1/2 -translate-x-1/2 rounded-full bg-secondary px-3 py-1 text-xs font-semibold text-white shadow-lg"
+          >
+            Nouveaux messages ↓
+          </button>
         )}
-        {visible.map((item) =>
-          item.kind === "event" ? (
-            <li key={item.id} className="flex items-baseline gap-2 rounded-lg bg-amber-50 px-3 py-1.5 text-sm text-amber-900">
-              <Medal size={14} className="shrink-0 self-center" aria-hidden="true" />
-              <span className="flex-1">{item.text}</span>
-              <span className="shrink-0 text-xs tabular-nums text-amber-700/70">{time(item.createdAt)}</span>
-            </li>
-          ) : (
-            <li key={item.id} className="group flex items-baseline gap-2 px-1 text-sm">
-              <span className="shrink-0 text-xs tabular-nums text-gray-400">{time(item.createdAt)}</span>
-              <span className="flex-1 break-words">
-                <span className="font-semibold text-secondary">{item.author}</span>{" "}
-                <span className="text-gray-700">{item.text}</span>
-              </span>
-              {isAdmin && (
-                <button
-                  type="button"
-                  aria-label="Supprimer le message"
-                  onClick={() => deleteMessage(item)}
-                  className="self-center text-gray-300 hover:text-red-500"
-                >
-                  <Trash2 size={14} />
-                </button>
-              )}
-            </li>
-          ),
-        )}
-      </ul>
+      </div>
 
       <form onSubmit={send} className="flex gap-2">
         <input
           value={text}
           onChange={(e) => setText(e.target.value)}
           maxLength={MAX_LENGTH}
-          placeholder="Un message pour les autres joueurs…"
+          placeholder="Message…"
           aria-label="Message"
           className="min-w-0 flex-1 rounded-full border border-gray-200 px-4 py-2 text-sm outline-none focus:border-primary"
         />

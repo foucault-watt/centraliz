@@ -70,6 +70,33 @@ test("sans session : des zéros, pas d'erreur", () => {
   assert.deepEqual(stats.players, []);
 });
 
+test("distingue les types de trafic vidéo et conserve les totaux historiques", () => {
+  const started = "2026-11-27T10:00:00Z";
+  const stats = buildPokemonStats([
+    row("alice", started, { v: 2, watched_s: 60, server_bytes: 1000, fps: 1 }),
+    row("bob", started, {
+      v: 3, watched_s: 60, server_bytes: 3100, client_frames: 180,
+      video: [
+        ["frame", 10, 2000, 0], ["delta", 5, 500, 500], ["ref", 4, 200, 0],
+        ["padding", 1, 100, 0], ["http_frame", 1, 300, 0], ["http_304", 12, 0, 0],
+      ],
+    }),
+    row("bob", started, { v: 3, server_bytes: 500, video: [["delta", 2, 500, 300]] }),
+  ], { days: 7, now: NOW });
+
+  assert.equal(stats.technical.serverBytes, 4600);
+  assert.equal(stats.technical.fpsAvg, 2);
+  assert.deepEqual(stats.technical.video, {
+    sessions: 2,
+    deltaSavedBytes: 800,
+    events: {
+      frame: { count: 10, bytes: 2000 }, delta: { count: 7, bytes: 1000 },
+      ref: { count: 4, bytes: 200 }, padding: { count: 1, bytes: 100 },
+      http_frame: { count: 1, bytes: 300 }, http_304: { count: 12, bytes: 0 },
+    },
+  });
+});
+
 test("les jours civils restent consécutifs lors du passage à l’heure d’hiver", () => {
   const now = Date.parse("2026-10-26T22:30:00Z");
   const stats = buildPokemonStats([], { days: 7, now });

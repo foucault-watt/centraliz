@@ -62,6 +62,12 @@ sur la période choisie. Le serveur enregistre les événements suivants.
   est découpé toutes les six heures. Les durées du graphique sont réparties
   par jour civil à Paris.
 
+La section « Transport vidéo » distingue les images entières, rectangles modifiés
+et références au cache du flux SSE, son bourrage anti-tampon, ainsi que les images
+et réponses 304 du secours HTTP. Elle compte les octets du corps écrit par le
+serveur. L’économie des rectangles compare les tailles des images en base64.
+Le détail par type est disponible à partir des sessions qui collectent ces mesures.
+
 Chaque type d’activité est compté à nouveau après dix minutes d’inactivité du
 compte pour ce type. Le mode démo est exclu de la collecte.
 

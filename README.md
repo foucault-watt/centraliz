@@ -143,6 +143,10 @@ bloque l'exécution avant le build et avant toute suppression du frontend.
 
 **Frontend :** le dossier `frontend/build` remplace le répertoire public distant,
 comme auparavant. Aucun fichier à conserver ne doit se trouver dans ce répertoire.
+Exception : si Le Musée du build est identique à celui du serveur, son dossier
+`games/le-musee` n'est ni supprimé ni renvoyé. La comparaison porte sur le contenu de
+tous ses fichiers (empreintes notées dans `.deploy-manifest.json` après un envoi
+complet, tailles distantes vérifiées), pas sur leur nom ni leur date.
 
 **Backend :** seuls `server.js`, `package.json`, `package-lock.json`, les sources
 JS/CJS/MJS sous `src/{config,middlewares,routes,services,utils,ws,mcp}` et les

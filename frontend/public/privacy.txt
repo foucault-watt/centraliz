@@ -26,14 +26,16 @@ Données collectées :
 - Adresse e-mail institutionnelle
 - Date de naissance
 - Identifiants de connexion CAS
-- Mot de passe de messagerie (facultatif, stocké de manière chiffrée et inaccessible en clair)
+- Mot de passe ENT (mémorisation facultative, sous forme chiffrée)
 
 Finalités du traitement :
 - Fournir l'accès aux services de Centraliz
 - Faciliter la consultation des e-mails, emplois du temps et notes
 
 Sécurité et confidentialité :
-Les mots de passe de messagerie, lorsqu'ils sont fournis par l'utilisateur, sont stockés sous forme chiffrée et ne sont jamais accessibles en clair. L'administrateur du site ne peut pas récupérer ces mots de passe ni les utiliser à d'autres fins.
+Lorsque vous choisissez de mémoriser votre mot de passe ENT, votre navigateur le conserve sous forme chiffrée avec une clé de chiffrement locale. Les serveurs de Centraliz le traitent pour accéder aux services de l’ENT et ne le conservent pas dans ce mode.
+
+Pour les comptes utilisant encore l’ancien mode de stockage, Centraliz conserve le mot de passe mémorisé sous forme chiffrée sur ses serveurs. Dans la version avec clé utilisateur, la clé est conservée dans le navigateur et transmise au serveur lorsqu’un déchiffrement est nécessaire. La copie chiffrée côté serveur est supprimée à la fin de la migration vers le stockage dans le navigateur.
 Les données personnelles ne sont ni vendues, ni cédées à des tiers. Les utilisateurs peuvent demander la suppression de leurs données à tout moment en contactant l'éditeur.
 
 6. Responsabilité

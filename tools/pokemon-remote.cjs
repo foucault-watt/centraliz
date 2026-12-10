@@ -13,6 +13,7 @@
 //                          les menus/dialogues Qt, mais peut montrer une image figée
 //   press <BTN...>         Tape des boutons via mGBA-http puis capture native (A B START UP DOWN LEFT RIGHT SELECT L R)
 //   logs [n]               Fin du log mGBA-http (sans couleurs) + journal systemd
+//   resume                 Sort mGBA de la pause (Emulation > Pause), sans redémarrer ni perdre la partie
 //   restart                Redémarre centraliz-gba.service puis relance le diagnostic
 //   exec "<commande>"      Commande shell arbitraire sur le serveur
 //   get <distant> [local]  Télécharge un fichier
@@ -121,6 +122,15 @@ if [ -n "$c1" ] && [ -n "$c2" ]; then
   fps=$(( (c2 - c1) / 2 )) 2>/dev/null
   [ "$fps" -ge 50 ] 2>/dev/null && ok "émulation à ~$fps fps ($c1 -> $c2)" || ko "émulation lente ou figée : ~$fps fps ($c1 -> $c2)"
 else ko "API /core/currentFrame sans réponse"; fi
+# En pause, mGBA retire les FPS du titre, et Lua (qui traite les requêtes
+# entre deux images) ne répond plus : tout semble planté alors que la
+# partie est intacte. Le titre de la fenêtre du jeu le dit.
+GAME_TITLE=$(xdotool search --onlyvisible --name '^mGBA - ' 2>/dev/null | head -1 | xargs -r xdotool getwindowname 2>/dev/null)
+case "$GAME_TITLE" in
+  '') ko "fenêtre du jeu mGBA introuvable" ;;
+  *' fps)'*) ok "émulation en marche d'après le titre de la fenêtre" ;;
+  *) ko "émulation en pause ou arrêtée (pas de FPS dans le titre) : essayer npm run pokemon:remote -- resume avant tout redémarrage" ;;
+esac
 info "fenêtres : $(xdotool search --name 'mGBA' 2>/dev/null | while read w; do xdotool getwindowname $w; done | paste -sd '|')"
 info "log mgba-http : $(du -h ${GAME_DIR}/logs/mgba-http.log 2>/dev/null | cut -f1) ; disque libre : $(df -h ~ | awk 'NR==2{print $4}')"
 info "audioSync=$(grep -m1 '^audioSync' ~/.config/mgba/config.ini | cut -d= -f2) videoSync=$(grep -m1 '^videoSync' ~/.config/mgba/config.ini | cut -d= -f2)"
@@ -129,6 +139,31 @@ info "audioSync=$(grep -m1 '^audioSync' ~/.config/mgba/config.ini | cut -d= -f2)
 async function status(client) {
   const { out } = await run(client, STATUS_SCRIPT);
   return out.includes('FAIL') ? 1 : 0;
+}
+
+// Sort mGBA de la pause avec un vrai Ctrl+P (XTEST). Une touche envoyée
+// directement à la fenêtre (xdotool --window) est ignorée par Qt. Ctrl+P
+// bascule la pause : si le titre n'affiche toujours pas de FPS ensuite,
+// ce n'était pas une pause (émulation bloquée) et on rebascule pour
+// laisser mGBA dans son état d'origine.
+const RESUME_SCRIPT = String.raw`
+export DISPLAY=${DISPLAY}
+W=$(xdotool search --onlyvisible --name '^mGBA - ' | head -1)
+[ -z "$W" ] && { echo 'FAIL  fenêtre du jeu mGBA introuvable'; exit 1; }
+running() { xdotool getwindowname "$W" | grep -q ' fps) '; }
+running && { echo 'OK    émulation déjà en marche, rien à faire'; exit 0; }
+xdotool windowactivate --sync "$W"; xdotool key ctrl+p
+for i in 1 2 3 4 5 6; do sleep 1; running && { echo "OK    émulation relancée : $(xdotool getwindowname "$W")"; exit 0; }; done
+xdotool key ctrl+p
+echo "FAIL  toujours pas de FPS après Ctrl+P : pas une simple pause (émulation bloquée). Pause remise dans son état d'origine."
+exit 1
+`;
+
+async function resume(client) {
+  const { code } = await run(client, RESUME_SCRIPT);
+  if (code !== 0) return code;
+  console.log('');
+  return status(client);
 }
 
 async function screenshot(client, { full = false, label = 'screen' } = {}) {
@@ -234,7 +269,7 @@ async function streamCheck(baseUrl) {
 async function main(argv = process.argv.slice(2)) {
   const [command = 'status', ...args] = argv;
   if (['-h', '--help', 'help'].includes(command)) {
-    console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 22).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
+    console.log(fs.readFileSync(__filename, 'utf8').split('\n').slice(1, 23).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'));
     return 0;
   }
   if (command === 'stream-check') {
@@ -248,6 +283,7 @@ async function main(argv = process.argv.slice(2)) {
       case 'native': await nativeShot(client); return 0;
       case 'press': await press(client, args); return 0;
       case 'logs': await logs(client, Number(args[0]) || 40); return 0;
+      case 'resume': return await resume(client);
       case 'restart': return await restart(client);
       case 'exec': return (await run(client, args.join(' '))).code;
       case 'get': {

@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { createPlan, validateRemoteTargets } = require('./deploy-plan.cjs');
 const { uploadWithProgress, formatBytes } = require('./upload-with-progress.cjs');
 const { restartConfig, restartAndWait } = require('./deploy-restart.cjs');
+const { replaceFrontend } = require('./deploy-musee.cjs');
 
 function flags(args) {
   const known = new Set(['--dry-run', '--frontend-only', '--backend-only', '--skip-build', '--plain', '--verbose', '--demo', '--no-restart']);
@@ -56,7 +57,7 @@ async function executeDeployment({ root, env, options, dashboard, createClient, 
     if (options.dryRun) {
       for (const target of targets) {
         dashboard.log(`${target.label} → ${target.remoteDir || '[chemin SFTP à configurer]'} · ${target.files.length} fichiers · ${formatBytes(target.bytes)}`);
-        dashboard.log(target.replaceDirectory ? '  Politique frontend : remplacement du répertoire après build.' : '  Politique : ajouts et remplacements uniquement ; aucune suppression distante.');
+        dashboard.log(target.replaceDirectory ? '  Politique frontend : remplacement du répertoire après build (Le Musée conservé s’il est inchangé).' : '  Politique : ajouts et remplacements uniquement ; aucune suppression distante.');
         if (!target.files.length) dashboard.log('  Aucun fichier prêt ; build ou sources requis avant transfert.');
         for (const file of target.files) dashboard.log(`  ${target.label}/${path.relative(target.localDir, file).split(path.sep).join('/')}`);
       }
@@ -91,10 +92,13 @@ async function executeDeployment({ root, env, options, dashboard, createClient, 
     dashboard.complete('Connexion SFTP', 'destinations vérifiées');
     for (const target of targets) {
       begin(target.label);
-      if (target.replaceDirectory && await sftp.exists(target.remoteDir)) await sftp.rmdir(target.remoteDir, true);
+      const replacement = target.replaceDirectory ? await replaceFrontend(sftp, target) : null;
+      const upload = replacement?.upload ?? target;
+      if (replacement?.kept) dashboard.log('Le Musée inchangé : conservé sur le serveur, pas renvoyé.');
       await sftp.mkdir(target.remoteDir, true);
-      await uploadWithProgress({ sftp, ...target, onProgress: info => dashboard.update(info) });
-      dashboard.complete(target.label, `${target.files.length} fichiers · ${formatBytes(target.bytes)}`);
+      await uploadWithProgress({ sftp, ...upload, onProgress: info => dashboard.update(info) });
+      await replacement?.record();
+      dashboard.complete(target.label, `${upload.files.length} fichiers · ${formatBytes(upload.bytes)}`);
     }
     if (shouldRestart) {
       await sftp.end(); sftp = null;

@@ -2,7 +2,7 @@
 // (une par session de jeu et par appareil, voir pokemonSessions).
 
 const { parisPeriodKey, shiftDayKey, parisDayStart } = require("../utils/parisTime");
-const { BUTTONS, LATENCY_BUCKETS, percentileFromHistogram } = require("./pokemonSessions");
+const { BUTTONS, VIDEO_KINDS, LATENCY_BUCKETS, percentileFromHistogram } = require("./pokemonSessions");
 
 const num = (value) => {
   const number = Number(value);
@@ -42,6 +42,9 @@ function buildPokemonStats(rows = [], { days = 30, now = Date.now() } = {}) {
   const devices = { mobile: 0, desktop: 0 };
   const deviceWatchedS = { mobile: 0, desktop: 0 };
   const modes = { sse: 0, polling: 0, mixed: 0 };
+  const videoEvents = Object.fromEntries(VIDEO_KINDS.map((kind) => [kind, { count: 0, bytes: 0 }]));
+  let videoSessions = 0;
+  let deltaSavedBytes = 0;
   let sseS = 0;
   let rttSum = 0;
   let rttCount = 0;
@@ -91,6 +94,18 @@ function buildPokemonStats(rows = [], { days = 30, now = Date.now() } = {}) {
     totals.clientBytes += num(p.client_bytes);
     totals.serverFrames += num(p.server_frames);
 
+    if (p.v >= 3 && Array.isArray(p.video) && p.video.length) {
+      videoSessions += 1;
+      for (const entry of p.video) {
+        if (!Array.isArray(entry)) continue;
+        const [kind, count, bytes, saved] = entry;
+        if (!Object.hasOwn(videoEvents, kind)) continue;
+        videoEvents[kind].count += num(count);
+        videoEvents[kind].bytes += num(bytes);
+        if (kind === "delta") deltaSavedBytes += num(saved);
+      }
+    }
+
     const device = p.device === "mobile" ? "mobile" : "desktop";
     devices[device] += 1;
     deviceWatchedS[device] += watchedS;
@@ -114,9 +129,14 @@ function buildPokemonStats(rows = [], { days = 30, now = Date.now() } = {}) {
       delaySum += num(p.delay_avg_ms);
       delaySessions += 1;
     }
-    if (sessionWatchedS && p.fps != null) {
-      fpsSum += num(p.fps) * sessionWatchedS;
-      fpsWeight += sessionWatchedS;
+    if (sessionWatchedS) {
+      if (p.v >= 3 && num(p.client_frames)) {
+        fpsSum += num(p.client_frames);
+        fpsWeight += sessionWatchedS;
+      } else if (p.fps != null) {
+        fpsSum += num(p.fps) * sessionWatchedS;
+        fpsWeight += sessionWatchedS;
+      }
     }
 
     if (row.user_username) {
@@ -169,6 +189,7 @@ function buildPokemonStats(rows = [], { days = 30, now = Date.now() } = {}) {
       serverBytes: totals.serverBytes,
       clientBytes: totals.clientBytes,
       serverFrames: totals.serverFrames,
+      video: { sessions: videoSessions, events: videoEvents, deltaSavedBytes },
       bytesPerSession: totals.sessions ? Math.round(totals.serverBytes / totals.sessions) : 0,
       bytesPerMinute: technicalWatchedS ? Math.round(totals.serverBytes / (technicalWatchedS / 60)) : 0,
       rttAvgMs: rttCount ? Math.round(rttSum / rttCount) : null,

@@ -27,6 +27,7 @@ const feedbackAreas = [
   { value: "mails", label: "Mails" },
   { value: "links", label: "Liens" },
   { value: "cekilui", label: "Cékilui" },
+  { value: "pokemon", label: "Pokémon" },
   { value: "events", label: "Événements" },
   { value: "install", label: "Installation" },
 ];

@@ -1,6 +1,7 @@
 import { Suspense, createContext, lazy, useEffect, useState } from "react";
 import { MotionConfig } from "framer-motion";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import AdminFeedbackNotif from "./components/AdminFeedbackNotif";
 import BdsFloatingButton from "./components/BdsFloatingButton";
 import Header from "./components/Header"; // Import Header
 import LoginPage from "./components/LoginPage.jsx";
@@ -173,6 +174,7 @@ const App = () => {
         />{" "}
         {/* Pass state and toggle to SlideMenu */}
         <CampaignRuntime />
+        {user?.is_admin && <AdminFeedbackNotif />}
         <Suspense fallback={<div></div>}>
           <Routes>
             {process.env.REACT_APP_MUSEE_ENABLED === "true" && (

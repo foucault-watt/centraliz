@@ -153,14 +153,37 @@ describe("Pokemon", () => {
 
     fireEvent.click(summary);
     expect(panel).toHaveAttribute("open");
-    expect(screen.getByRole("heading", { name: /Première version/ })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: /Image en direct · v1\.1/ })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: /Partie en vitesse ×2 · v1.2/ })).toBeInTheDocument();
-    expect(summary).toHaveTextContent("v1.2");
-    expect(screen.getByRole("heading", { name: "À venir" })).toBeInTheDocument();
+    expect(screen.getByText("Première version")).toBeInTheDocument();
+    expect(screen.getByText("Chat", { selector: "li p span" })).toBeInTheDocument();
+    expect(summary).toHaveTextContent("v1.4");
+    expect(screen.queryByText("À venir")).not.toBeInTheDocument();
 
     fireEvent.click(summary);
     expect(panel).not.toHaveAttribute("open");
+  });
+
+  it("envoie un avis pour les prochaines versions sans appuyer sur Start", async () => {
+    await renderLive();
+    fireEvent.click(screen.getByText("Nouveautés"));
+
+    const field = screen.getByLabelText("Un avis pour la suite ?");
+    fireEvent.change(field, { target: { value: "Des votes en jeu" } });
+    const button = field.closest("form").querySelector("button");
+    fireEvent.keyDown(button, { key: "Enter" });
+    await act(async () => {
+      fireEvent.click(button);
+    });
+
+    const [, options] = fetchApi.mock.calls.find(([url]) => url === "/api/feedback");
+    expect(JSON.parse(options.body)).toEqual({
+      text: "Des votes en jeu",
+      type: "suggestion",
+      area: "pokemon",
+      wants_response: false,
+    });
+    expect(screen.getByText("Envoyé, merci.")).toBeInTheDocument();
+    expect(field).toHaveValue("");
+    expect(inputCalls()).toEqual([]);
   });
 
   it("propose de réessayer quand le jeu ne répond pas, et bloque la manette", async () => {

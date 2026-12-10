@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, BarChart3, Gamepad2, Gauge, Trophy } from "lucide-react";
+import { ArrowDown, ArrowUp, BarChart3, Gamepad2, Gauge, Trophy, Video } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { fetchApi } from "../utils/api";
@@ -98,6 +98,58 @@ const Metric = ({ label, value }) => (
     <span className="font-semibold tabular-nums text-secondary">{value}</span>
   </div>
 );
+
+const VIDEO_EVENTS = [
+  ["frame", "SSE · Images entières"],
+  ["delta", "SSE · Rectangles modifiés"],
+  ["ref", "SSE · Références au cache"],
+  ["padding", "SSE · Bourrage anti-tampon"],
+  ["http_frame", "Secours HTTP · Images entières"],
+  ["http_304", "Secours HTTP · Réponses 304"],
+];
+
+function VideoTransport({ video, sessions }) {
+  const measured = video?.sessions || 0;
+  const events = video?.events;
+  const sseImages = ["frame", "delta", "ref"].reduce((sum, kind) => sum + (events?.[kind]?.count || 0), 0);
+  const deltaShare = sseImages ? Math.round(((events.delta?.count || 0) / sseImages) * 100) : null;
+
+  return (
+    <Section icon={Video} title="Transport vidéo">
+      {measured ? (
+        <div className="space-y-4 p-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Stat label="Détail disponible" value={`${formatNumber(measured)} / ${formatNumber(sessions)}`} detail="sessions sur la période" />
+            <Stat label="Part des rectangles" value={deltaShare == null ? "—" : `${deltaShare} %`} detail="des mises à jour SSE, cache compris" />
+            <Stat label="Économie estimée des deltas" value={formatBytes(video.deltaSavedBytes)} detail="sur les données image encodées en base64" />
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm" aria-label="Répartition du trafic vidéo">
+              <thead className="bg-gray-50 text-xs uppercase text-gray-500">
+                <tr>
+                  <th scope="col" className="px-3 py-2">Type de message</th>
+                  <th scope="col" className="px-3 py-2 text-right">Nombre</th>
+                  <th scope="col" className="px-3 py-2 text-right">Octets écrits</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {VIDEO_EVENTS.map(([kind, label]) => (
+                  <tr key={kind} className="tabular-nums">
+                    <th scope="row" className="px-3 py-2 font-medium text-secondary">{label}</th>
+                    <td className="px-3 py-2 text-right">{formatNumber(events?.[kind]?.count || 0)}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right">{formatBytes(events?.[kind]?.bytes)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        <p className="p-4 text-sm text-gray-500">Aucune session avec le détail du trafic vidéo sur cette période.</p>
+      )}
+    </Section>
+  );
+}
 
 const PLAYER_COLUMNS = [
   {
@@ -310,6 +362,8 @@ export default function PokemonAnalyticsPanel({ initialRange = "30d", hideExclud
         <SortableTable columns={PLAYER_COLUMNS} rows={players} initialSort={{ key: "watched", desc: true }} empty="Aucun joueur sur la période." />
       </Section>
 
+      <VideoTransport video={tech.video} sessions={totals.sessions} />
+
       <Section icon={Gauge} title="Technique" subtitle="Mesures du serveur et des navigateurs, résumées par session.">
         <div className="grid grid-cols-1 gap-5 p-4 md:grid-cols-2 xl:grid-cols-3">
           <div>
@@ -317,7 +371,7 @@ export default function PokemonAnalyticsPanel({ initialRange = "30d", hideExclud
             <Metric label="Total" value={formatBytes(tech.serverBytes)} />
             <Metric label="Par session" value={formatBytes(tech.bytesPerSession)} />
             <Metric label="Par minute regardée" value={formatBytes(tech.bytesPerMinute)} />
-            <Metric label="Images envoyées" value={formatNumber(tech.serverFrames)} />
+            <Metric label="Mises à jour d’image envoyées" value={formatNumber(tech.serverFrames)} />
             <Metric label="Reçues par les navigateurs" value={formatBytes(tech.clientBytes)} />
           </div>
 

@@ -1,79 +1,71 @@
-import { ChevronDown, FastForward, Gamepad2, History, Radio, Save, Users, Vote, Zap } from "lucide-react";
+import { ChevronDown, FastForward, Gamepad2, History, MessageCircle, Radio, Users } from "lucide-react";
+import { useState } from "react";
+import { fetchApi } from "../../utils/api";
 
 const releases = [
-  {
-    version: "1.2",
-    title: "Partie en vitesse ×2",
-    changes: [
-      {
-        icon: FastForward,
-        title: "Le jeu tourne deux fois plus vite",
-        description: "La partie avance maintenant à vitesse ×2 pour tout le monde : déplacements, dialogues et combats vont deux fois plus vite.",
-      },
-    ],
-  },
-  {
-    version: "1.1",
-    title: "Image en direct",
-    changes: [
-      {
-        icon: Radio,
-        title: "Chaque image arrive dès qu’elle change",
-        description: "Le serveur envoie maintenant chaque nouvelle image au moment où elle apparaît, au lieu d’attendre que le navigateur la demande. Plus d’images sautées pendant les déplacements, et moins de données consommées. Si la connexion ne le permet pas, la page repasse d’elle-même à l’ancien mode.",
-      },
-    ],
-  },
-  {
-    version: "1.0",
-    title: "Première version",
-    changes: [
-      {
-        icon: Zap,
-        title: "Jusqu’à 30 images par seconde",
-        description: "L’affichage passe de 10 à 30 images par seconde au maximum pour rendre les déplacements plus fluides. Quand l’écran reste identique, l’image n’est pas renvoyée.",
-      },
-      {
-        icon: Gamepad2,
-        title: "Une manette sur mobile et sur PC",
-        description: "La partie se joue avec la manette tactile ou les raccourcis clavier. Une direction maintenue fait avancer en continu.",
-      },
-      {
-        icon: Users,
-        title: "Qui joue, qui regarde ?",
-        description: "La liste sous la console indique qui regarde la partie et qui a récemment utilisé les commandes, sur téléphone ou sur ordinateur.",
-      },
-    ],
-  },
+  { version: "1.4", title: "Chat", icon: MessageCircle, description: "Un chat sous la console pour discuter avec les autres joueurs et se mettre d’accord sur la suite." },
+  { version: "1.3", title: "Vitesse ×2", icon: FastForward, description: "La partie tourne deux fois plus vite pour tout le monde : déplacements, dialogues et combats." },
+  { version: "1.2", title: "Image en direct", icon: Radio, description: "Chaque image arrive dès qu’elle change, pour un affichage plus fluide et moins de données consommées." },
+  { version: "1.1", title: "Liste des joueurs", icon: Users, description: "La liste sous la console montre qui joue et qui regarde la partie, sur téléphone ou sur ordinateur." },
+  { version: "1.0", title: "Première version", icon: Gamepad2, description: "La partie se joue avec la manette tactile sur mobile ou le clavier sur PC." },
 ];
 
-const upcoming = [
-  {
-    icon: Save,
-    title: "Sauvegarde automatique",
-    description: "Conserver la progression de la partie partagée et la retrouver après un redémarrage.",
-  },
-  {
-    icon: Vote,
-    title: "Votes en jeu",
-    description: "Voter ensemble pour décider de la suite de la partie.",
-  },
-];
+// Avis sur les prochaines versions : rangé avec les autres retours (page Avis).
+function SuggestionForm() {
+  const [text, setText] = useState("");
+  const [status, setStatus] = useState("");
+  const [sending, setSending] = useState(false);
 
-function UpdateList({ items }) {
+  const send = async (event) => {
+    event.preventDefault();
+    if (!text.trim() || sending) return;
+    setSending(true);
+    setStatus("");
+    try {
+      const response = await fetchApi("/api/feedback", {
+        method: "POST",
+        body: JSON.stringify({ text, type: "suggestion", area: "pokemon", wants_response: false }),
+      });
+      if (!response.ok) throw new Error();
+      setText("");
+      setStatus("Envoyé, merci.");
+    } catch {
+      setStatus("Non envoyé. Réessayer.");
+    } finally {
+      setSending(false);
+    }
+  };
+
   return (
-    <ul className="divide-y divide-gray-100">
-      {items.map(({ icon: Icon, title, description }) => (
-        <li key={title} className="flex gap-3 py-3">
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-            <Icon size={16} aria-hidden="true" />
-          </span>
-          <div>
-            <p className="text-sm font-semibold text-secondary">{title}</p>
-            <p className="mt-0.5 text-sm leading-relaxed text-gray-600">{description}</p>
-          </div>
-        </li>
-      ))}
-    </ul>
+    <form
+      onSubmit={send}
+      className="space-y-2 self-start rounded-xl bg-slate-50 p-4"
+      onKeyDown={(event) => {
+        // Entrée valide le formulaire sans envoyer Start au jeu.
+        if (event.key === "Enter") event.stopPropagation();
+      }}
+    >
+      <label htmlFor="pokemon-suggestion" className="block font-semibold text-secondary">
+        Un avis pour la suite ?
+      </label>
+      <textarea
+        id="pokemon-suggestion"
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        maxLength={1000}
+        rows={4}
+        placeholder="Idée, bug…"
+        className="w-full resize-y rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm outline-none focus:border-primary"
+      />
+      <button
+        type="submit"
+        disabled={sending || !text.trim()}
+        className="rounded-full bg-primary px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
+      >
+        Envoyer
+      </button>
+      <p role="status" className="text-sm text-gray-600">{status}</p>
+    </form>
   );
 }
 
@@ -98,18 +90,23 @@ export default function PokemonUpdates() {
       </summary>
 
       <div className="grid gap-5 border-t border-gray-100 p-4 sm:grid-cols-[3fr_2fr] sm:p-5">
-        <div className="space-y-5">
-          {releases.map(({ version, title, changes }) => (
-            <section key={version}>
-              <h2 className="font-semibold text-secondary">{title} <span className="text-sm font-medium text-gray-500">· v{version}</span></h2>
-              <UpdateList items={changes} />
-            </section>
+        <ul className="divide-y divide-gray-100 self-start">
+          {releases.map(({ version, title, description, icon: Icon }) => (
+            <li key={version} className="flex gap-3 py-3 text-sm">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                <Icon size={16} aria-hidden="true" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="flex justify-between gap-3">
+                  <span className="font-semibold text-secondary">{title}</span>
+                  <span className="text-gray-500">v{version}</span>
+                </p>
+                <p className="mt-0.5 leading-relaxed text-gray-600">{description}</p>
+              </div>
+            </li>
           ))}
-        </div>
-        <section className="rounded-xl bg-slate-50 px-4 pt-3">
-          <h2 className="font-semibold text-secondary">À venir</h2>
-          <UpdateList items={upcoming} />
-        </section>
+        </ul>
+        <SuggestionForm />
       </div>
     </details>
   );

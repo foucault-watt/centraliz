@@ -4,8 +4,10 @@
   "scripts": {
     "go": "node tools/go.cjs",
     "go:demo": "node tools/go.cjs --demo",
+    "go:demo-annulation": "node tools/demo-annulation.cjs",
     "logs": "node tools/show-logs.cjs",
     "test:go": "node --test tools/go.test.cjs",
+    "test:demo-annulation": "node --test tools/demo-annulation.test.cjs",
     "test:terminal": "node --test tools/terminal-renderer.test.cjs tools/session-log.test.cjs tools/go.test.cjs",
     "pokemon:remote": "node tools/pokemon-remote.cjs",
     "install-all": "concurrently \"npm --prefix frontend install\" \"npm --prefix backend install\"",

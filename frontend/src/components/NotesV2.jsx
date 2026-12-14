@@ -24,6 +24,7 @@ import {
   saveBrowserEntCredentials,
 } from "../utils/browserEntCredentials";
 import PageHeader from "./PageHeader";
+import RefreshProgress from "./notes/RefreshProgress";
 import { FileText as PageIcon } from "lucide-react";
 
 const pageVariants = {
@@ -134,11 +135,11 @@ const computeModuleAverage = (entries, simulatedEntries, overrides) => {
 
 const getRefreshText = (progress) => {
   if (progress < 18) return "Connexion au portail";
-  if (progress < 38) return "Verification des identifiants";
-  if (progress < 58) return "Recuperation du CSV";
+  if (progress < 38) return "Vérification des identifiants";
+  if (progress < 58) return "Récupération du CSV";
   if (progress < 78) return "Lecture des notes et des coefficients";
   if (progress < 92) return "Mise en forme des moyennes";
-  return "Finalisation de la mise a jour";
+  return "Finalisation de la mise à jour";
 };
 
 const formatRetryAfter = (retryAfterMs) => {
@@ -858,6 +859,7 @@ const NotesV2 = () => {
       strategy: refreshMode === "http" ? "http" : "csv",
     };
 
+    let succeeded = false;
     try {
       if (browserStorage) {
         requestBody.rememberMe = false;
@@ -932,6 +934,7 @@ const NotesV2 = () => {
         throw refreshError;
       }
 
+      succeeded = true;
       setRefreshProgress(100);
       updateFromResponse(payload);
       setLastRefreshReport(payload.refreshReport || null);
@@ -954,9 +957,10 @@ const NotesV2 = () => {
       }
       setError(refreshError.message || "Impossible de mettre a jour les notes");
     } finally {
+      // Laisse voir la barre pleine avant de la fermer.
       setTimeout(() => {
         setIsRefreshing(false);
-      }, 120);
+      }, succeeded ? 700 : 120);
     }
   };
 
@@ -1327,24 +1331,8 @@ const NotesV2 = () => {
 
         <AnimatePresence initial={false}>
           {isRefreshing && (
-            <motion.section
-              key="refreshing"
-              {...panelMotion}
-              className="rounded-xl border border-primary/15 bg-primary/5 p-4"
-            >
-            <div className="flex items-center gap-2 text-primary text-sm font-semibold">
-              <Loader2 className="w-4 h-4 animate-spin" />
-              {refreshLabel}
-            </div>
-            <p className="text-xs text-primary/80 mt-1 animate-pulse">
-              Synchronisation en cours...
-            </p>
-            <div className="mt-3 h-2 rounded-full bg-primary/10 overflow-hidden">
-              <div
-                className="h-full bg-primary transition-[width] duration-200 ease-out"
-                style={{ width: `${refreshProgress}%` }}
-              />
-            </div>
+            <motion.section key="refreshing" {...panelMotion}>
+              <RefreshProgress progress={refreshProgress} label={refreshLabel} />
             </motion.section>
           )}
         </AnimatePresence>

@@ -657,3 +657,27 @@
     padding: 0.85rem;
   }
 }
+
+// Reflet qui parcourt la barre de mise à jour des notes.
+.notes-progress-shine {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, 0.55) 50%, transparent 80%);
+  animation: notes-progress-shine 1.4s infinite;
+}
+
+@keyframes notes-progress-shine {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notes-progress-shine {
+    display: none;
+  }
+}

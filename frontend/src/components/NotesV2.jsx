@@ -13,7 +13,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
-import { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { UserContext } from "../App";
 import InlineFeedbackModal from "./InlineFeedbackModal";
 import EntPasswordForm, { EntUsernameField } from "./EntPasswordForm";
@@ -25,6 +25,8 @@ import {
 } from "../utils/browserEntCredentials";
 import PageHeader from "./PageHeader";
 import RefreshProgress from "./notes/RefreshProgress";
+import NotesSkeleton from "./notes/NotesSkeleton";
+import useDelayed from "./notes/useDelayed";
 import { FileText as PageIcon } from "lucide-react";
 
 const pageVariants = {
@@ -133,15 +135,6 @@ const computeModuleAverage = (entries, simulatedEntries, overrides) => {
   );
 };
 
-const getRefreshText = (progress) => {
-  if (progress < 18) return "Connexion au portail";
-  if (progress < 38) return "Vérification des identifiants";
-  if (progress < 58) return "Récupération du CSV";
-  if (progress < 78) return "Lecture des notes et des coefficients";
-  if (progress < 92) return "Mise en forme des moyennes";
-  return "Finalisation de la mise à jour";
-};
-
 const formatRetryAfter = (retryAfterMs) => {
   const totalSeconds = Math.max(0, Math.ceil((retryAfterMs || 0) / 1000));
   const minutes = Math.floor(totalSeconds / 60);
@@ -181,12 +174,10 @@ const REFRESH_MODES = {
   http: {
     label: "Rapide",
     description: "HTTP direct",
-    loaderDurationMs: 8000,
   },
   csv: {
     label: "Secours",
     description: "Navigation navigateur",
-    loaderDurationMs: 12000,
   },
 };
 
@@ -711,6 +702,13 @@ const UnmappedModuleCard = ({ moduleItem }) => {
 
 let simulatedEntryCounter = 0;
 
+// Rien ne s'affiche avant ce délai ; au-delà du second, on explique l'attente.
+const SHOW_AFTER_MS = 300;
+const SLOW_AFTER_MS = 8000;
+const DONE_MS = 1500;
+const focusRing =
+  "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-900";
+
 const NotesV2 = () => {
   const { user, setUser } = useContext(UserContext);
   const account = user?.userName;
@@ -739,7 +737,14 @@ const NotesV2 = () => {
 
   const [simOverrides, setSimOverrides] = useState({});
   const [simulatedEntries, setSimulatedEntries] = useState([]);
-  const [refreshProgress, setRefreshProgress] = useState(0);
+  // Devient vrai à la première réponse réussie : avant, « vide » ne veut rien dire.
+  const [hasLoaded, setHasLoaded] = useState(false);
+  // Ce que « Réessayer » doit relancer.
+  const [errorRetry, setErrorRetry] = useState(null);
+  const [done, setDone] = useState(null);
+  const refreshInFlight = useRef(false);
+  const clickInFlight = useRef(false);
+  const updateButtonRef = useRef(null);
   const [cooldownRetryAfterMs, setCooldownRetryAfterMs] = useState(null);
   const [lastRefreshReport, setLastRefreshReport] = useState(null);
   const [now, setNow] = useState(Date.now());
@@ -748,32 +753,15 @@ const NotesV2 = () => {
     Object.keys(simOverrides).length > 0 || simulatedEntries.length > 0;
 
   useEffect(() => {
-    if (!isRefreshing) {
-      setRefreshProgress(0);
-      return undefined;
-    }
+    if (!done) return undefined;
+    const timer = setTimeout(() => setDone(null), DONE_MS);
+    return () => clearTimeout(timer);
+  }, [done]);
 
-    const loaderDurationMs =
-      REFRESH_MODES[refreshMode]?.loaderDurationMs || 8000;
-    const intervalMs = 120;
-    const targetProgress = 90;
-    const startProgress = 12;
-    const totalSteps = Math.max(1, Math.round(loaderDurationMs / intervalMs));
-    const progressStep = (targetProgress - startProgress) / totalSteps;
-
-    setRefreshProgress(12);
-    const timer = setInterval(() => {
-      setRefreshProgress((previous) => {
-        if (previous >= targetProgress) {
-          return previous;
-        }
-
-        return Math.min(targetProgress, previous + progressStep);
-      });
-    }, intervalMs);
-
-    return () => clearInterval(timer);
-  }, [isRefreshing, refreshMode]);
+  const fail = useCallback((message, retry = null) => {
+    setError(message);
+    setErrorRetry(retry);
+  }, []);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60000);
@@ -785,6 +773,7 @@ const NotesV2 = () => {
       setSnapshot(payload.snapshot || null);
       setGradesData(payload.data || null);
       setHiddenRules(payload.hiddenRules || []);
+      setHasLoaded(true);
 
       const nextCredentials = {
         entUsername:
@@ -815,19 +804,26 @@ const NotesV2 = () => {
 
     try {
       const response = await fetchApi("/api/grades");
-      const payload = await response.json();
+      const payload = await response.json().catch(() => null);
 
-      if (!response.ok) {
-        throw new Error(payload.error || "Impossible de charger les notes");
+      // Une réponse illisible n'est pas une page sans notes.
+      if (!response.ok || !payload) {
+        throw new Error(payload?.error || "Impossible de charger les notes");
       }
 
       updateFromResponse(payload);
     } catch (loadError) {
-      setError(loadError.message || "Impossible de charger les notes");
+      // Une coupure réseau n'a pas de message compréhensible.
+      fail(
+        loadError instanceof TypeError || !loadError.message
+          ? "Impossible de charger les notes. Vérifie ta connexion."
+          : loadError.message,
+        { kind: "load" },
+      );
     } finally {
       setIsLoading(false);
     }
-  }, [updateFromResponse]);
+  }, [updateFromResponse, fail]);
 
   useEffect(() => {
     loadGrades();
@@ -849,6 +845,10 @@ const NotesV2 = () => {
   }, [user?.ent_username, entUsername]);
 
   const handleRefresh = async (body = {}) => {
+    if (refreshInFlight.current) return;
+    refreshInFlight.current = true;
+    const startedAt = Date.now();
+    setDone(null);
     setError(null);
     setCooldownRetryAfterMs(null);
     setLastRefreshReport(null);
@@ -859,7 +859,6 @@ const NotesV2 = () => {
       strategy: refreshMode === "http" ? "http" : "csv",
     };
 
-    let succeeded = false;
     try {
       if (browserStorage) {
         requestBody.rememberMe = false;
@@ -913,6 +912,7 @@ const NotesV2 = () => {
             "Tes identifiants ENT ne sont plus valides. Merci de les ressaisir.",
           );
           refreshError.skipFallbackHint = true;
+          refreshError.credentials = true;
           throw refreshError;
         }
 
@@ -934,8 +934,8 @@ const NotesV2 = () => {
         throw refreshError;
       }
 
-      succeeded = true;
-      setRefreshProgress(100);
+      // La barre ne montre la réussite que si elle a eu le temps d'apparaître.
+      setDone({ visible: Date.now() - startedAt >= SHOW_AFTER_MS });
       updateFromResponse(payload);
       setLastRefreshReport(payload.refreshReport || null);
       if (browserStorage && body.password) {
@@ -943,7 +943,7 @@ const NotesV2 = () => {
           ent_username: requestBody.ent_username,
           password: requestBody.password,
         });
-        if (!saved) setError(browserEntStorageUnavailable);
+        if (!saved) fail(browserEntStorageUnavailable);
       }
       setPassword("");
       setShowRefreshForm(false);
@@ -955,16 +955,30 @@ const NotesV2 = () => {
       ) {
         setShowHttpFallbackHint(true);
       }
-      setError(refreshError.message || "Impossible de mettre a jour les notes");
+      // Identifiants refusés : le formulaire ouvert est la façon de réessayer.
+      fail(
+        refreshError instanceof TypeError || refreshError instanceof SyntaxError
+          ? "Impossible de mettre à jour les notes. Vérifie ta connexion."
+          : refreshError.message || "Impossible de mettre à jour les notes",
+        refreshError.credentials ? null : { kind: "refresh" },
+      );
     } finally {
-      // Laisse voir la barre pleine avant de la fermer.
-      setTimeout(() => {
-        setIsRefreshing(false);
-      }, succeeded ? 700 : 120);
+      refreshInFlight.current = false;
+      setIsRefreshing(false);
     }
   };
 
   const handleRefreshClick = async () => {
+    if (isLoading || clickInFlight.current || refreshInFlight.current) return;
+    clickInFlight.current = true;
+    try {
+      await startRefresh();
+    } finally {
+      clickInFlight.current = false;
+    }
+  };
+
+  const startRefresh = async () => {
     if (browserStorage) {
       await handleRefresh();
       return;
@@ -972,6 +986,8 @@ const NotesV2 = () => {
     let hasStoredPassword = credentials.hasStoredPassword;
     let linkedEntUsername = credentials.entUsername || entUsername;
 
+    // La vérification des identifiants fait déjà partie de l'attente.
+    setIsRefreshing(true);
     try {
       const statusResponse = await fetchApi("/api/grades/credentials/status");
       const statusPayload = await statusResponse.json();
@@ -1000,6 +1016,7 @@ const NotesV2 = () => {
       return;
     }
 
+    setIsRefreshing(false);
     setShowRefreshForm(true);
   };
 
@@ -1053,7 +1070,7 @@ const NotesV2 = () => {
 
       await loadGrades();
     } catch (saveError) {
-      setError(saveError.message || "Impossible de masquer cette note");
+      fail(saveError.message || "Impossible de masquer cette note", { kind: "hide", entry });
     } finally {
       setIsSavingRule(false);
     }
@@ -1075,7 +1092,7 @@ const NotesV2 = () => {
 
       await loadGrades();
     } catch (restoreError) {
-      setError(restoreError.message || "Impossible de demasquer cette note");
+      fail(restoreError.message || "Impossible de démasquer cette note", { kind: "unhide", ruleId });
     } finally {
       setIsSavingRule(false);
     }
@@ -1125,6 +1142,9 @@ const NotesV2 = () => {
     setSimOverrides({});
     setSimulatedEntries([]);
   };
+
+  const showBusy = useDelayed(isRefreshing || isLoading, SHOW_AFTER_MS);
+  const isSlow = useDelayed(isRefreshing || isLoading, SLOW_AFTER_MS);
 
   const hiddenRulesByModule = useMemo(() => {
     const byModule = new Map();
@@ -1210,18 +1230,43 @@ const NotesV2 = () => {
     });
   }, [gradesData, simulatedEntries, simOverrides]);
 
-  if (isLoading) {
-    return (
-      <div className="w-full flex items-center justify-center py-24">
-        <div className="flex items-center gap-2 text-gray-500">
-          <Loader2 className="w-4 h-4 animate-spin" />
-          Chargement des notes
-        </div>
-      </div>
-    );
-  }
+  const isFirstLoad = isLoading && !hasLoaded;
+  const isReloading = isLoading && hasLoaded;
+  const isBusy = isRefreshing || isLoading;
+  const hasNotes =
+    sections.some((section) => section.modules.length > 0) ||
+    (gradesData?.unmappedModules?.length || 0) > 0;
+  const isPartial = Boolean(snapshot?.status) && snapshot.status !== "success";
 
-  const refreshLabel = getRefreshText(refreshProgress);
+  const progress = isFirstLoad
+    ? {
+        title: "Chargement de tes notes",
+        message: isSlow ? "Le serveur répond lentement, on attend encore." : "",
+      }
+    : {
+        title: isRefreshing ? "Mise à jour de tes notes" : "Actualisation de l'affichage",
+        message: [
+          isSlow
+            ? `${isRefreshing ? "L'ENT" : "Le serveur"} répond lentement, on attend encore.`
+            : isRefreshing ? "En attente de la réponse de l'ENT." : "",
+          isSlow && hasNotes ? "Tes notes actuelles restent consultables." : "",
+        ].filter(Boolean).join(" "),
+      };
+  const announcement = showBusy
+    ? isSlow ? progress.message : progress.title
+    : done ? "Notes à jour" : "";
+
+  const handleRetry = () => {
+    // Le bouton disparaît avec l'erreur : le focus reste sur la page.
+    updateButtonRef.current?.focus();
+    const retry = errorRetry;
+    setError(null);
+    if (retry.kind === "refresh") handleRefreshClick();
+    else if (retry.kind === "hide") handleHideEntry(retry.entry);
+    else if (retry.kind === "unhide") handleUnhideRule(retry.ruleId);
+    else loadGrades();
+  };
+
   const feedbackPrefill = [
     "Erreur sur la page Notes",
     `Message affiche: ${error || "Aucun message precise"}`,
@@ -1246,7 +1291,9 @@ const NotesV2 = () => {
           subtitle={
             snapshot
               ? `Mis à jour le ${formatDateTime(snapshot.createdAt)} · groupe ${gradesData?.userGroup || "—"}`
-              : "Pas encore de notes enregistrées sur cet appareil"
+              : hasLoaded
+                ? "Pas encore de notes enregistrées sur cet appareil"
+                : undefined
           }
           actions={
             <>
@@ -1274,6 +1321,7 @@ const NotesV2 = () => {
                           }
                         }}
                         disabled={isRefreshing}
+                        aria-pressed={isActive}
                         title={config.description}
                         className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-60 ${
                           isActive
@@ -1291,29 +1339,43 @@ const NotesV2 = () => {
 
                 <span className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs font-medium text-gray-500">
                   <Clock3 className="w-3.5 h-3.5" />
-                  {formatTimeSince(snapshot?.createdAt, now)}
+                  {hasLoaded ? formatTimeSince(snapshot?.createdAt, now) : "…"}
                 </span>
 
                 <button
                   type="button"
+                  ref={updateButtonRef}
                   onClick={handleRefreshClick}
-                  disabled={isRefreshing}
-                  className="inline-flex items-center gap-2 rounded-lg bg-primary text-white text-sm font-semibold px-4 py-2.5 hover:bg-primary-dark transition-colors disabled:opacity-60"
+                  aria-disabled={isBusy}
+                  className={`inline-flex items-center gap-2 rounded-lg bg-primary text-white text-sm font-semibold px-4 py-2.5 hover:bg-primary-dark transition-colors motion-reduce:transition-none aria-disabled:opacity-60 ${focusRing}`}
                 >
-                  {isRefreshing ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                  {showBusy ? (
+                    <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" />
                   ) : (
                     <RefreshCw className="w-4 h-4" />
                   )}
-                  Mettre a jour
+                  Mettre à jour
                 </button>
             </>
           }
         />
       </motion.div>
 
+      <p role="status" className="sr-only">{announcement}</p>
+
+      <div aria-busy={isBusy} className="space-y-4">
+      {isFirstLoad ? (
+        showBusy && (
+          <div className="space-y-4">
+            <RefreshProgress {...progress} />
+            <NotesSkeleton />
+          </div>
+        )
+      ) : (
       <motion.div
         variants={softItemVariants}
+        initial="hidden"
+        animate="visible"
         className="rounded-2xl border border-gray-200 bg-white/90 shadow-sm p-4 md:p-6 lg:p-7 space-y-5"
       >
         <motion.div
@@ -1329,13 +1391,14 @@ const NotesV2 = () => {
           </p>
         </motion.div>
 
-        <AnimatePresence initial={false}>
-          {isRefreshing && (
-            <motion.section key="refreshing" {...panelMotion}>
-              <RefreshProgress progress={refreshProgress} label={refreshLabel} />
-            </motion.section>
-          )}
-        </AnimatePresence>
+        {showBusy && (isRefreshing || isReloading) && <RefreshProgress {...progress} />}
+        {!isBusy && done?.visible && <RefreshProgress title="Notes à jour" done />}
+
+        {isPartial && (
+          <p className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            Notes partielles : la dernière récupération est incomplète.
+          </p>
+        )}
 
         <AnimatePresence initial={false}>
           {showRefreshForm && browserStorage && (
@@ -1430,6 +1493,7 @@ const NotesV2 = () => {
           {error && (
             <motion.div
               key="error"
+              role="alert"
               {...panelMotion}
               className="rounded-lg border border-red-200 bg-red-50 text-red-700 text-sm px-4 py-3"
             >
@@ -1437,6 +1501,15 @@ const NotesV2 = () => {
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <span>{error}</span>
                   <div className="flex flex-wrap gap-2">
+                    {errorRetry && (
+                      <button
+                        type="button"
+                        onClick={handleRetry}
+                        className={`inline-flex items-center justify-center gap-1.5 rounded-md border border-red-700 bg-white px-3 py-1.5 text-xs font-semibold text-red-800 hover:bg-red-100 ${focusRing}`}
+                      >
+                        Réessayer
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setIsFeedbackModalOpen(true)}
@@ -1596,7 +1669,7 @@ const NotesV2 = () => {
           </motion.section>
         )}
 
-        {gradesData ? (
+        {!hasLoaded ? null : gradesData && (hasNotes || hiddenRules.length > 0) ? (
           <motion.div
             variants={softItemVariants}
             className="flex gap-5 items-start"
@@ -1798,6 +1871,8 @@ const NotesV2 = () => {
           </motion.section>
         )}
       </motion.div>
+      )}
+      </div>
 
       <InlineFeedbackModal
         isOpen={isFeedbackModalOpen}

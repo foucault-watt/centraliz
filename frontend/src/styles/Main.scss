@@ -658,26 +658,34 @@
   }
 }
 
-// Reflet qui parcourt la barre de mise à jour des notes.
-.notes-progress-shine {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, 0.55) 50%, transparent 80%);
-  animation: notes-progress-shine 1.4s infinite;
+// Barre de chargement des notes. La couleur d'accent est assombrie : elle reste
+// lisible même quand l'utilisateur en choisit une très claire.
+.notes-progress-fill {
+  background-color: #374151;
+  background-color: color-mix(in srgb, var(--color-primary, #597ee5) 50%, #111827);
 }
 
-@keyframes notes-progress-shine {
+.notes-progress-indeterminate {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  border-radius: 9999px;
+  animation: notes-progress-slide 1.4s ease-in-out infinite;
+}
+
+@keyframes notes-progress-slide {
   from {
     transform: translateX(-100%);
   }
 
   to {
-    transform: translateX(100%);
+    transform: translateX(250%);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .notes-progress-shine {
-    display: none;
+  .notes-progress-indeterminate {
+    left: 30%;
+    animation: none;
   }
 }

@@ -272,7 +272,9 @@
       min-width: 0;
     }
 
-    button {
+    // Boutons ronds de l'en-tête (flèches, calendrier). La recherche garde
+    // ses propres formes Tailwind : 50 % sur un bouton large fait une ellipse.
+    button:not(.user-selector button) {
       background: none;
       border: none;
       cursor: pointer;

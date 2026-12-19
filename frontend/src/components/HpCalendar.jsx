@@ -3,24 +3,21 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
-  Briefcase,
   CalendarDays,
   ChevronDown,
   CircleChevronDown,
-  DoorClosed,
   GraduationCap,
   MapPin,
-  Search,
   TriangleAlert,
-  Users,
   X,
 } from "lucide-react";
 import moment from "../utils/momentFr";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactDOM from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { fetchApi } from "../utils/api";
 import { trackProductEvent } from "../utils/analytics";
+import CalendarSearch from "./CalendarSearch";
 
 
 // Hyperplanning décrit toujours des horaires de Centrale Lille en heure française,
@@ -142,14 +139,13 @@ const HpCalendar = ({ user }) => {
   const [users, setUsers] = useState([]);
   const [professors, setProfessors] = useState([]);
   const [rooms, setRooms] = useState([]);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedUser, setSelectedUser] = useState(null);
-  const [showUsersList, setShowUsersList] = useState(false);
+  // Les listes de la recherche (salles, profs, étudiants) et ce qu'elle superpose.
+  const [listsState, setListsState] = useState("loading");
+  const [listsAttempt, setListsAttempt] = useState(0);
+  const [selection, setSelection] = useState(null); // { kind, key, label }
+  const [selectionState, setSelectionState] = useState("idle");
   const [sharedEvents, setSharedEvents] = useState([]);
-  const [showCategoryMenu, setShowCategoryMenu] = useState(true);
-  const [selectedCategory, setSelectedCategory] = useState(null);
-  const [slideDirection, setSlideDirection] = useState(""); // 'left' ou 'right'
-  const [isSelectorFocused, setIsSelectorFocused] = useState(false);
+  const selectionRequest = useRef(0);
   const [associationEvents, setAssociationEvents] = useState([]);
   const [showHiddenEventsList, setShowHiddenEventsList] = useState(false);
 
@@ -238,16 +234,13 @@ const HpCalendar = ({ user }) => {
       if (showMonthPicker && !event.target.closest(".month-selector")) {
         setShowMonthPicker(false);
       }
-      if (showUsersList && !event.target.closest(".user-selector")) {
-        setShowUsersList(false);
-      }
     };
 
     document.addEventListener("click", handleClickOutside);
     return () => {
       document.removeEventListener("click", handleClickOutside);
     };
-  }, [showMonthPicker, showUsersList]);
+  }, [showMonthPicker]);
 
   // Utiliser useMemo pour le parsing des événements
   const events = useMemo(() => {
@@ -650,139 +643,82 @@ const HpCalendar = ({ user }) => {
     setCurrentDate(today);
   };
 
+  // Les trois listes ensemble : la recherche sait si elle charge, a échoué
+  // (avec Réessayer) ou est prête. Une source en panne n'empêche pas les autres.
   useEffect(() => {
-    const fetchUsers = async () => {
-      try {
-        const response = await fetchApi(`/api/users`);
-        if (!response.ok)
-          throw new Error("Erreur lors de la récupération des utilisateurs");
-        const data = await response.json();
-        setUsers(data.filter((user) => user.userName !== userName));
-      } catch (error) {
-        console.error("Erreur:", error);
-      }
+    let cancelled = false;
+    const load = async (path) => {
+      const response = await fetchApi(path);
+      if (!response.ok) throw new Error(`Erreur de chargement ${path}`);
+      return response.json();
     };
-    fetchUsers();
-  }, [userName]);
-
-  useEffect(() => {
-    const fetchProfessorsAndRooms = async () => {
-      try {
-        const [profResponse, roomResponse] = await Promise.all([
-          fetchApi(`/api/professors`),
-          fetchApi(`/api/rooms`),
-        ]);
-
-        if (!profResponse.ok || !roomResponse.ok)
-          throw new Error("Erreur de chargement");
-
-        const profData = await profResponse.json();
-        const roomData = await roomResponse.json();
-
-        setProfessors(profData);
-        setRooms(roomData);
-      } catch (error) {
-        console.error("Erreur:", error);
-      }
+    setListsState("loading");
+    Promise.allSettled([load("/api/users"), load("/api/professors"), load("/api/rooms")]).then(
+      ([userData, profData, roomData]) => {
+        if (cancelled) return;
+        if (userData.status === "fulfilled") {
+          setUsers((userData.value || []).filter((item) => item.userName !== userName));
+        }
+        if (profData.status === "fulfilled") setProfessors(profData.value || []);
+        if (roomData.status === "fulfilled") setRooms(roomData.value || []);
+        const failed = [userData, profData, roomData].filter((result) => result.status === "rejected");
+        failed.forEach((result) => console.error("Erreur:", result.reason));
+        setListsState(failed.length === 3 ? "error" : "ready");
+      },
+    );
+    return () => {
+      cancelled = true;
     };
+  }, [userName, listsAttempt]);
 
-    fetchProfessorsAndRooms();
-  }, []);
-
-  const fetchUserCalendar = async (userId) => {
+  // L'emploi du temps choisi dans la recherche, superposé au sien. Seule la
+  // dernière demande compte : un choix rapide ne se fait pas écraser par une
+  // réponse plus lente.
+  const loadSelection = async (entry) => {
+    const request = ++selectionRequest.current;
+    setSelectionState("loading");
+    setSharedEvents([]);
     try {
-      trackProductEvent("calendar_user_searched", "calendars", {
-        scope: "student",
-      });
-      const response = await fetchApi(`/api/hp-data?userId=${userId}`);
-      if (!response.ok)
-        throw new Error("Erreur lors de la récupération du calendrier");
+      let response;
+      if (entry.kind === "students") {
+        trackProductEvent("calendar_user_searched", "calendars", { scope: "student" });
+        response = await fetchApi(`/api/hp-data?userId=${entry.key}`);
+      } else {
+        const type = entry.kind === "professors" ? "prof" : "salle";
+        trackProductEvent("calendar_resource_searched", "calendars", { scope: type === "prof" ? "prof" : "room" });
+        response = await fetch(
+          `${process.env.REACT_APP_URL_BACK}/api/calendar/${type}/${encodeURIComponent(entry.key)}`,
+        );
+      }
+      if (!response.ok) throw new Error("Erreur lors de la récupération du calendrier");
       const data = await response.text();
-      const parsedEvents = parseICalData(data).map((event) => ({
-        ...event,
-        className: `${event.className} shared`,
-        sharedBy: users.find((u) => u.userName === userId)?.displayName,
-      }));
-      setSharedEvents(parsedEvents); // Remplacer au lieu d'ajouter
-    } catch (error) {
-      console.error("Erreur:", error);
-    }
-  };
-
-  const fetchCalendarByName = async (name, type) => {
-    try {
-      trackProductEvent("calendar_resource_searched", "calendars", {
-        scope: type === "prof" ? "prof" : "room",
-      });
-      const response = await fetch(
-        `${
-          process.env.REACT_APP_URL_BACK
-        }/api/calendar/${type}/${encodeURIComponent(name)}`,
+      if (request !== selectionRequest.current) return;
+      setSharedEvents(
+        parseICalData(data).map((event) => ({
+          ...event,
+          className: `${event.className} shared`,
+          sharedBy: entry.label,
+        })),
       );
-      if (!response.ok)
-        throw new Error("Erreur lors de la récupération du calendrier");
-      const data = await response.text();
-      const parsedEvents = parseICalData(data).map((event) => ({
-        ...event,
-        className: `${event.className} shared`,
-        sharedBy: name,
-      }));
-      setSharedEvents(parsedEvents);
+      setSelectionState("ready");
     } catch (error) {
+      if (request !== selectionRequest.current) return;
       console.error("Erreur:", error);
+      setSelectionState("error");
     }
   };
 
-  // Ajouter cette fonction pour gérer le clic sur une catégorie
-  const handleCategorySelect = (category) => {
-    trackProductEvent("calendar_search_category_opened", "calendars", {
-      category,
-    });
-    setSlideDirection("left");
-    setSelectedCategory(category);
-    setShowCategoryMenu(false);
-    setSearchQuery("");
-    // Focus automatique sur la barre de recherche
-    setTimeout(() => {
-      document.querySelector(".search-input")?.focus();
-    }, 100);
+  const selectEntry = (entry) => {
+    setSelection(entry);
+    loadSelection(entry);
   };
 
-  const handleBackToCategories = () => {
-    setSlideDirection("right");
-    setTimeout(() => {
-      setShowCategoryMenu(true);
-      setSelectedCategory(null);
-    }, 10); // Petit délai pour l'animation
+  const clearSelection = () => {
+    selectionRequest.current += 1;
+    setSelection(null);
+    setSelectionState("idle");
+    setSharedEvents([]);
   };
-
-  // Nouvelle fonction utilitaire de recherche
-  function normalize(str = "") {
-    return str
-      .normalize("NFD") // Enlever les accents
-      .replace(/\p{Diacritic}/gu, "")
-      .toLowerCase();
-  }
-
-  function matchesSearch(itemString, search) {
-    return normalize(itemString).includes(normalize(search));
-  }
-
-  const filteredUsers = users.filter(
-    (u) =>
-      matchesSearch(u.displayName ?? "", searchQuery) ||
-      matchesSearch(u.group ?? "", searchQuery),
-  );
-
-  const filteredProfessors = professors.filter((p) =>
-    matchesSearch(p.prof, searchQuery),
-  );
-
-  const filteredRooms = rooms.filter((r) => {
-    // Si aucune recherche, on renvoie toutes les salles
-    if (!searchQuery) return true;
-    return r.salle && matchesSearch(r.salle, searchQuery);
-  });
 
   // Rendu du modal des détails d'événement
   const renderModals = () => {
@@ -1132,217 +1068,20 @@ const HpCalendar = ({ user }) => {
           </motion.div>
         </div>
         <div className="user-selector">
-          <div
-            className="search-shell"
-            style={{
-              position: "relative",
-              display: "flex",
-              alignItems: "center",
-            }}
-          >
-            <Search className="search-icon" size={17} />
-            <input
-              type="text"
-              className={`search-input ${isSelectorFocused ? "is-focused" : ""}`}
-              placeholder={
-                selectedUser
-                  ? selectedCategory === "students"
-                    ? users.find((u) => u.userName === selectedUser)
-                        ?.displayName
-                    : selectedCategory === "professors"
-                      ? professors.find((p) => p.prof === selectedUser)?.prof
-                      : rooms.find((r) => r.salle === selectedUser)?.salle
-                  : selectedCategory
-                    ? `Rechercher un${selectedCategory === "rooms" ? "e" : ""} ${
-                        selectedCategory === "students"
-                          ? "étudiant"
-                          : selectedCategory === "professors"
-                            ? "prof"
-                            : "salle"
-                      }...`
-                    : "Choisir une catégorie..."
-              }
-              value={searchQuery}
-              onChange={(e) => {
-                e.stopPropagation();
-                setSearchQuery(e.target.value);
-                if (!showUsersList) setShowUsersList(true);
-              }}
-              onFocus={(e) => {
-                e.stopPropagation();
-                setShowUsersList(true);
-                setIsSelectorFocused(true);
-              }}
-              onBlur={() => {
-                // Petit délai pour permettre les clics sur la liste
-                setTimeout(() => {
-                  if (!document.activeElement?.closest(".users-list")) {
-                    setIsSelectorFocused(false);
-                  }
-                }, 200);
-              }}
-              onClick={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-              }}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                // Empêcher la navigation avec les flèches quand le sélecteur est actif
-                if (["ArrowLeft", "ArrowRight"].includes(e.key)) {
-                  e.preventDefault();
-                }
-              }}
-            />
-            {selectedUser && (
-              <button
-                className="clear-user-btn"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSelectedUser(null);
-                  setSharedEvents([]);
-                  setSearchQuery("");
-                }}
-                title="Désélectionner l'utilisateur"
-              >
-                <X size={16} />
-              </button>
-            )}
-          </div>
-          {showUsersList && (
-            <div
-              className="users-list"
-              onMouseDown={(e) => {
-                // Empêcher la perte de focus de l'input lors du clic
-                e.preventDefault();
-              }}
-            >
-              <div className={`sliding-container ${slideDirection}`}>
-                {showCategoryMenu ? (
-                  <div className="category-menu">
-                    <div
-                      className="category-item"
-                      onClick={() => handleCategorySelect("students")}
-                    >
-                      <div className="category-name">
-                        <Users size={18} /> Étudiants
-                      </div>
-                      <span className="category-count">{users.length}</span>
-                    </div>
-                    <div
-                      className="category-item"
-                      onClick={() => handleCategorySelect("professors")}
-                    >
-                      <div className="category-name">
-                        <Briefcase size={18} /> Profs
-                      </div>
-                      <span className="category-count">
-                        {professors.length}
-                      </span>
-                    </div>
-                    <div
-                      className="category-item"
-                      onClick={() => handleCategorySelect("rooms")}
-                    >
-                      <div className="category-name">
-                        <DoorClosed size={18} /> Salles
-                      </div>
-                      <span className="category-count">{rooms.length}</span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="list-content">
-                    <div
-                      className="back-button"
-                      onClick={handleBackToCategories}
-                    >
-                      <ArrowLeft /> Retour aux catégories
-                    </div>
-                    {selectedCategory === "students" &&
-                      filteredUsers.map((user) => (
-                        <div
-                          key={user.userName}
-                          className={`user-item ${
-                            selectedUser === user.userName ? "selected" : ""
-                          }`}
-                          onClick={() => {
-                            if (selectedUser === user.userName) {
-                              setSelectedUser(null);
-                              setSharedEvents([]);
-                            } else {
-                              setSelectedUser(user.userName);
-                              fetchUserCalendar(user.userName);
-                            }
-                            setShowUsersList(false);
-                            setSearchQuery("");
-                          }}
-                        >
-                          <div className="user-info">
-                            <div className="name">{user.displayName}</div>
-                            {user.group && (
-                              <div className="group">{user.group}</div>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-
-                    {selectedCategory === "professors" &&
-                      filteredProfessors.map((prof) => (
-                        <div
-                          key={prof.position}
-                          className={`user-item ${
-                            selectedUser === prof.prof ? "selected" : ""
-                          }`}
-                          onClick={() => {
-                            if (selectedUser === prof.prof) {
-                              setSelectedUser(null);
-                              setSharedEvents([]);
-                            } else {
-                              setSelectedUser(prof.prof);
-                              fetchCalendarByName(prof.prof, "prof");
-                            }
-                            setShowUsersList(false);
-                            setSearchQuery("");
-                          }}
-                        >
-                          <div className="user-info">
-                            <div className="name">{prof.prof}</div>
-                            <div className="group">Professeur</div>
-                          </div>
-                        </div>
-                      ))}
-
-                    {selectedCategory === "rooms" &&
-                      filteredRooms.map((room) => (
-                        <div
-                          key={room.position}
-                          className={`user-item ${
-                            selectedUser === room.salle ? "selected" : ""
-                          }`}
-                          onClick={() => {
-                            if (selectedUser === room.salle) {
-                              setSelectedUser(null);
-                              setSharedEvents([]);
-                            } else {
-                              setSelectedUser(room.salle);
-                              fetchCalendarByName(room.salle, "salle");
-                            }
-                            setShowUsersList(false);
-                            setSearchQuery("");
-                          }}
-                        >
-                          <div className="user-info">
-                            <div className="name">
-                              {room.salle || "Salle non définie"}
-                            </div>
-                            <div className="group">Salle</div>
-                          </div>
-                        </div>
-                      ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
+          <CalendarSearch
+            users={users}
+            professors={professors}
+            rooms={rooms}
+            listsState={listsState}
+            onRetryLists={() => setListsAttempt((attempt) => attempt + 1)}
+            selection={selection}
+            selectionState={selectionState}
+            selectionCount={sharedEvents.length}
+            onSelect={selectEntry}
+            onClear={clearSelection}
+            onRetrySelection={() => selection && loadSelection(selection)}
+            isMobile={isMobile}
+          />
         </div>
       </motion.div>
 

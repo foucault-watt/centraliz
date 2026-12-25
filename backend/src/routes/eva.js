@@ -3,6 +3,7 @@ const router = express.Router();
 const evaService = require("../services/evaService");
 
 const authMiddleware = require("../middlewares/auth");
+const adminMiddleware = require("../middlewares/admin");
 
 router.get("/config", authMiddleware, (req, res) => {
   try {
@@ -98,7 +99,7 @@ router.get("/check", authMiddleware, async (req, res) => {
   }
 });
 
-router.get("/export", async (req, res) => {
+router.get("/export", authMiddleware, adminMiddleware, async (req, res) => {
   try {
     const workbook = await evaService.generateExcelReport();
 

@@ -3,8 +3,9 @@ const router = express.Router();
 const hpService = require("../services/hpService");
 const fs = require("fs");
 const path = require("path");
+const authMiddleware = require("../middlewares/auth");
 
-router.get("/hp-data", async (req, res) => {
+router.get("/hp-data", authMiddleware, async (req, res) => {
   try {
     const { userId } = req.query;
     if (!userId) {
@@ -19,8 +20,6 @@ router.get("/hp-data", async (req, res) => {
   }
 });
 
-const authMiddleware = require("../middlewares/auth");
-
 router.get("/check-user/", authMiddleware, async (req, res) => {
   try {
     const userId = req.session.user.userName;
@@ -33,7 +32,7 @@ router.get("/check-user/", authMiddleware, async (req, res) => {
   }
 });
 
-router.post("/validate-ical", async (req, res) => {
+router.post("/validate-ical", authMiddleware, async (req, res) => {
   try {
     const { icalLink } = req.body;
     if (!icalLink) {
@@ -48,11 +47,12 @@ router.post("/validate-ical", async (req, res) => {
   }
 });
 
-router.post("/save-user", async (req, res) => {
+router.post("/save-user", authMiddleware, async (req, res) => {
   try {
-    const { userId, icalLink } = req.body;
-    if (!userId || !icalLink) {
-      return res.status(400).json({ error: "UserId et icalLink requis" });
+    const userId = req.session.user.userName;
+    const { icalLink } = req.body;
+    if (!icalLink) {
+      return res.status(400).json({ error: "icalLink requis" });
     }
     const result = await hpService.saveUser(userId, icalLink);
     res.json(result);
@@ -63,7 +63,7 @@ router.post("/save-user", async (req, res) => {
   }
 });
 
-router.get("/users", async (req, res) => {
+router.get("/users", authMiddleware, async (req, res) => {
   try {
     const users = await hpService.getAllUsers();
     res.json(users);
@@ -100,7 +100,7 @@ router.get("/rooms", async (req, res) => {
   }
 });
 
-router.get("/external-calendar", async (req, res) => {
+router.get("/external-calendar", authMiddleware, async (req, res) => {
   try {
     const { icalLink } = req.query;
     const data = await hpService.fetchExternalCalendar(icalLink);

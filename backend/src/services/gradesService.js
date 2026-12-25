@@ -224,10 +224,6 @@ const resolveCredentials = async (username, providedCredentials = {}) => {
   let password = providedCredentials.password || null;
   const userKey = providedCredentials.userKey || null;
 
-  if (!entUsername) {
-    entUsername = await ZimbraService.getEntUsername(username);
-  }
-
   if (!password) {
     if (browserStorage) {
       throw createHttpError(428, "Mot de passe ENT requis sur ce navigateur", {
@@ -239,6 +235,15 @@ const resolveCredentials = async (username, providedCredentials = {}) => {
         400,
         "Aucun compte ENT lié et aucun identifiant fourni",
       );
+    }
+
+    // A stored password is only used for the account's own linked ENT.
+    if (entUsername !== userRecord.ent_username) {
+      throw createHttpError(404, "Mot de passe ENT requis pour cet identifiant", {
+        code: "STORED_PASSWORD_NOT_FOUND",
+        action: "prompt_ent_password",
+        entUsername,
+      });
     }
 
     try {

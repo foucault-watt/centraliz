@@ -47,9 +47,10 @@ exports.downloadCSV = async (req, res) => {
       : "";
 
   try {
-    // If ent_username not provided, try to get linked ent_username
+    const linkedEntUsername = await ZimbraService.getEntUsername(username);
+    // If ent_username not provided, use the linked one
     if (!ent_username) {
-      ent_username = await ZimbraService.getEntUsername(username);
+      ent_username = linkedEntUsername;
     }
 
     // If password is not provided, try to use stored password associated with ent_username
@@ -58,6 +59,21 @@ exports.downloadCSV = async (req, res) => {
         return res.status(400).json({
           success: false,
           error: "ent_username et mot de passe requis",
+        });
+      }
+      // A stored password is only used for the account's own linked ENT.
+      if (ent_username !== linkedEntUsername) {
+        const error = ZimbraService.createServiceError(
+          "Mot de passe ENT requis pour cet identifiant",
+          {
+            statusCode: 404,
+            code: "STORED_PASSWORD_NOT_FOUND",
+            action: "prompt_ent_password",
+          }
+        );
+        return res.status(error.statusCode).json({
+          success: false,
+          ...ZimbraService.buildErrorPayload(error),
         });
       }
       try {

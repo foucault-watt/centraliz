@@ -1,9 +1,43 @@
 const axios = require("axios");
 const supabase = require("../utils/supabaseClient");
 
+// The server only fetches calendars from the school's Hyperplanning.
+const ICAL_HOSTS = new Set(["planning.centralelille.fr"]);
+const MAX_REDIRECTS = 3;
+
+function toCalendarUrl(link, base) {
+  const url = new URL(link, base);
+  if (url.protocol === "http:") url.protocol = "https:";
+  if (
+    url.protocol !== "https:" ||
+    !ICAL_HOSTS.has(url.hostname) ||
+    url.port ||
+    url.username ||
+    url.password
+  ) {
+    throw new Error("Adresse de calendrier non autorisée");
+  }
+  return url;
+}
+
+async function getCalendar(link) {
+  let url = toCalendarUrl(link);
+  for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
+    const response = await axios.get(url.href, {
+      maxRedirects: 0,
+      timeout: 15000,
+      maxContentLength: 10 * 1024 * 1024,
+      validateStatus: (status) => status >= 200 && status < 400,
+    });
+    if (response.status < 300) return response;
+    url = toCalendarUrl(response.headers.location, url);
+  }
+  throw new Error("Trop de redirections");
+}
+
 async function validateIcal(icalLink) {
   try {
-    const response = await axios.get(icalLink);
+    const response = await getCalendar(icalLink);
     const data = response.data;
 
     // Vérifie si les données ressemblent à un iCal
@@ -32,7 +66,7 @@ async function fetchHpData(userId) {
       throw new Error("Utilisateur non trouvé ou lien iCal manquant");
     }
 
-    const response = await axios.get(user.ical_link);
+    const response = await getCalendar(user.ical_link);
     const data = response.data;
 
     if (
@@ -52,7 +86,7 @@ async function fetchHpData(userId) {
 
 async function fetchExternalCalendar(icalLink) {
   try {
-    const response = await axios.get(icalLink);
+    const response = await getCalendar(icalLink);
     const data = response.data;
 
     if (
@@ -123,7 +157,7 @@ async function saveUser(userId, icalLink) {
     }
 
     // Récupère le contenu du fichier iCal pour extraire les informations
-    const response = await axios.get(icalLink);
+    const response = await getCalendar(icalLink);
     const icalData = response.data;
     const userInfo = extractUserInfoFromIcal(icalData);
 

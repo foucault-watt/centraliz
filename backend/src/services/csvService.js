@@ -1,8 +1,27 @@
 const fs = require("fs");
-const path = require("path");
 const puppeteer = require("../utils/puppeteer");
 const ZimbraService = require("./zimbraService");
 const supabase = require("../utils/supabaseClient");
+
+const CSV_PATHS_KEPT = 5;
+
+// Remembers which files were produced for this session.
+const rememberCsvPath = (req, username, csvPath) =>
+  new Promise((resolve) => {
+    const remember = () => {
+      const previous = req.session.notesCsv;
+      const paths = previous?.userName === username ? previous.paths : [];
+      req.session.notesCsv = {
+        userName: username,
+        paths: [...paths, csvPath].slice(-CSV_PATHS_KEPT),
+      };
+      resolve();
+    };
+    if (typeof req.session.reload !== "function") return remember();
+    // The download is long: start again from the current session, so that
+    // changes made meanwhile (logout included) are not overwritten.
+    req.session.reload((error) => (error ? resolve() : remember()));
+  });
 
 exports.downloadCSV = async (req, res) => {
   if (!req.session || !req.session.user) {
@@ -131,6 +150,7 @@ exports.downloadCSV = async (req, res) => {
       }
     }
 
+    await rememberCsvPath(req, username, csvPath);
     res.json({ success: true, filePath: csvPath });
   } catch (error) {
     const payload = ZimbraService.buildErrorPayload(
@@ -147,6 +167,15 @@ exports.getCSVData = (req, res) => {
 
   if (!csvPath) {
     return res.status(400).json({ error: "Chemin du CSV non fourni" });
+  }
+
+  const produced = req.session?.notesCsv;
+  if (
+    !produced ||
+    produced.userName !== req.session.user?.userName ||
+    !produced.paths.includes(csvPath)
+  ) {
+    return res.status(403).json({ error: "Accès à ce fichier refusé" });
   }
 
   fs.readFile(csvPath, "utf8", (err, data) => {
